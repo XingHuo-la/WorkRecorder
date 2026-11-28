@@ -225,6 +225,9 @@ const clipboard = {
   labels: null,    // kind=row 的「列名 → 值」，跨表时列 key 对不上就用它
   labelTypes: null, // kind=row 的「列名 → 来源类型」，供 adaptClipValue 判能否转
   types: null,     // kind=row 的「列 key → 来源类型」
+  // kind=row 的来源列（屏幕顺序）：整行跨表粘贴要弹「列对应」窗，
+  // 窗口里得先知道「我复制了这一行的哪些列」。
+  columns: null,   // [{ key, label, type }]
   // 选项清单：单选 / 多选跨表粘贴要按「选项名」对齐，光有 value 不够
   //（两张表的 value 是各自生成的 `标签-后缀`，原样搬过去就是认不出的内容 + 红点）。
   sourceOptions: null,   // kind=cell 的来源列选项
@@ -2033,6 +2036,9 @@ function copyRowToClipboard(row) {
   clipboard.labelTypes = {};
   clipboard.types = {};
   clipboard.sourceOptions = null;
+  clipboard.columns = visibleOf(state.fields)
+    .filter(field => Object.prototype.hasOwnProperty.call(clipboard.values, field.key))
+    .map(field => ({ key: field.key, label: field.label || field.key, type: field.type }));
   // 跨表按选项名对齐要用：key → 选项清单、列名 → 选项清单（两张表的列名/key 都不一定一样）
   clipboard.optionsByKey = {};
   clipboard.optionsByLabel = {};
@@ -2309,8 +2315,17 @@ async function pasteBlockFromClipboard(cellEl) {
     return false;
   }
 
+  return commitMappedChanges(changes, optionPlan, { skipped, label: `跨表粘贴 ${changes.length} 格` });
+}
+
+/**
+ * 把「列对应之后的结果」写进表格：先补选项、再落值，两者算同一步撤销。
+ *
+ * 块粘贴与整行粘贴共用一份 —— 两条路各写一遍，迟早出现「块粘贴能撤、整行粘贴撤不掉」。
+ * 顺序不能反：先写值再补选项，那一瞬间渲染会带红点。
+ */
+async function commitMappedChanges(changes, optionPlan, { skipped = [], label } = {}) {
   const sheetId = state.sheet?.id;
-  // 1) 新选项先就位。顺序不能反：先写值再补选项，那一瞬间渲染会带红点。
   const plans = [...optionPlan.values()].filter(plan => plan.created.length);
   for (const plan of plans) {
     try {
@@ -2321,13 +2336,12 @@ async function pasteBlockFromClipboard(cellEl) {
     }
   }
 
-  // 2) 写值（内存 + 落库 + 重画），再登记撤销
   await applyCellBatch(changes.map(item => ({ row: item.row, field: item.field, value: item.after })), sheetId);
 
   if (plans.length) {
     const applyItems = changes.map(item => ({ row: item.row, field: item.field, value: item.after }));
     undoStack.push({
-      label: `跨表粘贴 ${changes.length} 格`,
+      label: label || `粘贴 ${changes.length} 格`,
       undo: async () => {
         await applyCellBatch(changes.map(item => ({ row: item.row, field: item.field, value: item.before })), sheetId);
         for (const plan of plans) {
@@ -2346,7 +2360,7 @@ async function pasteBlockFromClipboard(cellEl) {
       },
     });
   } else {
-    registerCellUndo(changes, `粘贴 ${changes.length} 格`, sheetId);
+    registerCellUndo(changes, label || `粘贴 ${changes.length} 格`, sheetId);
   }
 
   clearSelection();
@@ -2397,13 +2411,63 @@ async function pasteRowFromClipboard(targetRows) {
   const rows = targetRows.filter(Boolean);
   if (!rows.length) return false;
   const crossTable = String(clipboard.sheetId ?? '') !== String(state.sheet?.id ?? '');
+
+  // 跨表：先让用户确认「哪一列粘到哪一列」再动手。
+  // 以前这里是「按 key / 列名自动猜，猜不着就 toast 一句『没有能对上的列』」——
+  // 两张表的列名不一样（业务类型 vs 分类）时用户完全没有补救手段，
+  // 只能自己去改列名（2026-11-28 用户实测截图报的就是这个）。
+  if (crossTable) {
+    const sourceColumns = Array.isArray(clipboard.columns) ? clipboard.columns : [];
+    if (!sourceColumns.length) {
+      toast('剪贴板里没有可粘贴的列，重新复制一次记录再试', 'info');
+      return false;
+    }
+    const picked = await openPasteMapModal({
+      source: sourceColumns.map((col, index) => ({ dc: index, label: col.label, type: col.type })),
+      target: visibleFields(),
+    });
+    if (!picked) { toast('已取消粘贴', 'info'); return false; }
+
+    const optionPlan = new Map();
+    const mapped = [];
+    const blocked = [];
+    for (const { dc, field } of picked) {
+      const col = sourceColumns[Number(dc)];
+      if (!col) continue;
+      const after = crossValueFor(field, {
+        value: clipboard.values[col.key],
+        fieldType: col.type,
+        fieldOptions: clipboard.optionsByKey?.[col.key] || clipboard.optionsByLabel?.[col.label] || null,
+      }, optionPlan);
+      if (after === null) { blocked.push(field.label || field.key); continue; }
+      mapped.push({ field, after });
+    }
+    if (!mapped.length) {
+      toast(blocked.length ? `没有能接住这些值的列（${blocked.slice(0, 3).join('、')}）` : '没有选任何列', 'info');
+      return false;
+    }
+
+    const changes = [];
+    for (const row of rows) {
+      for (const { field, after } of mapped) {
+        changes.push({ row, field, before: row.values[field.key], after });
+      }
+    }
+    // 跳过提示交给 commitMappedChanges 统一拼（它还要报「新增了几个选项」），
+    // 这里再 toast 一次会把那条盖掉，用户就看不到补了哪些选项。
+    return commitMappedChanges(changes, optionPlan, {
+      skipped: blocked.map(label => ({ label })),
+      label: `跨表粘贴 ${changes.length} 格`,
+    });
+  }
+
   const { targets, skipped } = resolveRowTargets({
     fields: visibleFields(),
     values: clipboard.values,
     labels: clipboard.labels,
     types: clipboard.types,
     labelTypes: clipboard.labelTypes,
-    crossTable,
+    crossTable: false,
   });
 
   // 单选 / 多选要再对一次「选项名」：resolveRowTargets 用的是 adaptClipValue，
