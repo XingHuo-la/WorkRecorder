@@ -3,7 +3,7 @@
 // 这一组断言盯的是「值有没有写进对的列」——真实事故不是崩溃，而是**悄悄错位**：
 // A 表第 2 列是「处理方」、B 表第 2 列是「时间」，按下标粘就把处理方写进了日期列。
 import assert from 'node:assert/strict';
-import { adaptClipValue, resolveBlockTargets, resolveRowTargets } from '../src/pasteMap.js';
+import { adaptClipValue, resolveBlockTargets, resolveRowTargets, alignChoiceValues } from '../src/pasteMap.js';
 
 const results = [];
 const test = (name, fn) => {
@@ -207,6 +207,68 @@ test('整行：类型吃不下的列跳过', () => {
   });
   assert.equal(targets.length, 0);
   assert.deepEqual(skipped, ['数量']);
+});
+
+// ---------- 单选 / 多选的选项对齐 ----------
+// 真实事故：从 A 表复制几行粘到 B 表，单选列显示成一串 `处理中-4sv39` 加红点。
+// 原因是两张表的选项 value 是各自生成的（`标签-随机后缀`），原样搬过去就认不出。
+const srcOptions = [
+  { value: '处理中-4sv39', label: '处理中', color: '#f59e0b' },
+  { value: '已完成-a1b2', label: '已完成', color: '#22c55e' },
+  { value: '搁置-zz99', label: '搁置', color: '#94a3b8' },
+];
+
+test('选项对齐：同名选项换成目标表的 value', () => {
+  const out = alignChoiceValues([{ value: '进行中-x1', label: '处理中' }], srcOptions, '处理中-4sv39', false);
+  assert.equal(out.values, '进行中-x1');
+  assert.equal(out.created.length, 0);
+  assert.equal(out.matched, 1);
+});
+
+test('选项对齐：目标表没有就建一个（值 = label，颜色跟着搬）', () => {
+  const out = alignChoiceValues([], srcOptions, '搁置-zz99', false);
+  assert.equal(out.created.length, 1);
+  assert.equal(out.created[0].label, '搁置');
+  assert.equal(out.created[0].value, '搁置');
+  assert.equal(out.created[0].color, '#94a3b8');
+  assert.equal(out.values, '搁置');
+});
+
+test('选项对齐：多选逐个对，已存在的复用', () => {
+  const out = alignChoiceValues([{ value: 'done-target', label: '已完成' }], srcOptions, ['已完成-a1b2', '搁置-zz99'], true);
+  assert.deepEqual(out.values, ['done-target', '搁置']);
+  assert.equal(out.created.length, 1);
+});
+
+test('选项对齐：裸标签（历史数据）也能按名字对上', () => {
+  const out = alignChoiceValues([{ value: 'v-1', label: '随手写的' }], [], '随手写的', false);
+  assert.equal(out.values, 'v-1');
+});
+
+test('选项对齐：比较忽略大小写与首尾空格', () => {
+  assert.equal(alignChoiceValues([{ value: 'x', label: ' 处理中 ' }], srcOptions, '处理中-4sv39', false).values, 'x');
+  assert.equal(alignChoiceValues([{ value: 'y', label: 'abc' }], [], 'ABC', false).values, 'y');
+});
+
+test('选项对齐：空值 / 全落不下返回 null', () => {
+  assert.equal(alignChoiceValues([], [], '', false), null);
+  assert.equal(alignChoiceValues([], [], [], true), null);
+  assert.equal(alignChoiceValues([], [], null, false), null);
+});
+
+test('选项对齐：重复值只新增一次选项', () => {
+  const out = alignChoiceValues([], srcOptions, ['处理中-4sv39', '处理中-4sv39'], true);
+  assert.equal(out.values.length, 2);
+  assert.equal(out.created.length, 1);
+});
+
+test('选项对齐：不污染入参', () => {
+  const target = [{ value: 'a', label: '甲' }];
+  const source = [{ value: 'b', label: '乙', color: '#111' }];
+  alignChoiceValues(target, source, ['乙'], true);
+  assert.equal(target.length, 1);
+  assert.equal(target[0].value, 'a');
+  assert.equal(source.length, 1);
 });
 
 // ---------- 汇总 ----------

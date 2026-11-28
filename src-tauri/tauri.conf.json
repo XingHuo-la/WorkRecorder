@@ -60,6 +60,14 @@
             "process:default",
             "process:allow-restart"
           ]
+        },
+        {
+          "identifier": "core-events",
+          "windows": ["*"],
+          "permissions": [
+            "core:event:allow-listen",
+            "core:event:allow-unlisten"
+          ]
         }
       ]
     }

@@ -39,6 +39,7 @@ import { flushDrawerBody, openRowDrawer } from './rowDrawer.js';
 import { escapeHtml } from './htmlUtils.js';
 import { initBoardPage, flushBoard, setBoardAdapter } from './board.js';
 import { bindUndoShortcuts } from './undoCore.js';
+import { installSaveGuard } from './saveGuard.js';
 // 换页 = 抽屉跳转栈作废（T09）。main 是唯一知道「现在在哪一页」的地方。
 import { reset as resetNav } from './navigation.js';
 
@@ -112,6 +113,14 @@ async function initApp() {
       logToFile('info', `${verb}: ${entry?.label || '操作'}`);
     },
   });
+
+  // Ctrl+S 与「关窗口前有没有未保存的改动」：判断来源由各编辑模块登记
+  // （表格在 sheetPage 里注册；白板走自己的延迟落库）。
+  try {
+    installSaveGuard();
+  } catch (error) {
+    logToFile('error', `保存守卫安装失败: ${error?.stack || error}`);
+  }
 
   await loadData();
 

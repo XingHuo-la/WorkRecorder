@@ -1257,13 +1257,22 @@ async fn read_asset_text(app: tauri::AppHandle, name: String) -> Result<String, 
     String::from_utf8(asset.bytes).map_err(|e| format!("资源不是合法 UTF-8: {}", e))
 }
 
+/// 退出应用：「有未保存的改动」时前端会先拦下关闭请求，等用户选完再调这里。
+///
+/// 为什么不在前端直接 `getCurrentWindow().close()`：Tauri 2 的 close 会再发一次
+/// close-requested，容易绕回自己的拦截回调、关不掉；`destroy()` 又要额外的
+/// window 权限，被 ACL 挡掉时的表现是「点了没反应」。自定义命令没有权限门槛。
+#[tauri::command]
+async fn quit_app(app: tauri::AppHandle) {
+    app.exit(0);
+}
+
 /// 把前端日志追加写到数据目录下的 work_recorder_frontend.log。
 ///
 /// GUI 应用没有控制台，出问题时前端错误看不到。
 /// 这个命令给前端一个把异常落盘的自证通道，排查线上问题很有用。
 #[tauri::command]
-async fn log_frontend(level: String, message: String) -> Result<(), String> {
-    let mut log_path = PathBuf::from(get_data_file_path());
+async fn log_frontend(level: String, message: String) -> Result<(), String> {    let mut log_path = PathBuf::from(get_data_file_path());
     log_path.set_file_name("work_recorder_frontend.log");
 
     let line = format!(
@@ -1606,6 +1615,7 @@ fn main() {
             Ok(())
         })        .invoke_handler(tauri::generate_handler![
             load_data, save_data, get_current_path, get_current_db_path, open_db_folder, backup_database, check_path, apply_new_path, db_query, db_execute,
+            quit_app,
             read_asset_text,
             save_sheet_asset,
             save_sheet_asset_from_path,

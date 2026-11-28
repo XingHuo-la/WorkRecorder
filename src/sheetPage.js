@@ -9,11 +9,13 @@ import { escapeHtml } from './htmlUtils.js';
 import { flattenVisibleTree, moveCandidates } from './recordTree.js';
 import { serializeTSV, parseTSV, createGrid, resolveKeyIntent } from './gridCore.js';
 // 内部剪贴板的「值 → 哪一列」决策：纯函数放在 pasteMap，能单测（跨表最容易出错的就是这里）
-import { adaptClipValue, resolveBlockTargets, resolveRowTargets } from './pasteMap.js';
+import { adaptClipValue, resolveBlockTargets, resolveRowTargets, alignChoiceValues } from './pasteMap.js';
 // 填充柄 / 拖行下缘：和基础表共用同一套手势实现（gridGestures）。
 // 以前这两样只长在基础表里，空白表没有 —— 也正是「两套表格」最直接的体感来源。
 import { mountFillHandle, mountRowResizer } from './gridGestures.js';
 import { undoStack } from './undoCore.js';
+// 保存与关窗提示共用同一个「有没有未保存改动」判断（见 saveGuard）
+import { registerDirtySource } from './saveGuard.js';
 import { renderCell, openCellEditor, renderFieldIcon, FIELD_TYPE_LABELS } from './fieldTypes.js';
 // 「这一列里已经有哪些值」——字段面板自动补选项用（纯函数，可在单测里跑）
 import { columnValueStats, unmatchedTokens, optionsFromValues } from './fieldCheck.js';
@@ -26,6 +28,10 @@ import { listNotes, addNoteRecord, removeNoteRecord } from './notesStore.js';
 // 分两层是因为「HTML → 矩阵」与「矩阵 → 库」的失败模式完全不同：
 // 前者是格式问题（要能单独测），后者是写库问题（要能回滚）。
 import { parseClipboardPayload } from './clipboardTable.js';
+// 跨表粘贴的字段对应弹窗（默认按列顺序，用户可改）
+import { openPasteMapModal } from './pasteMapModal.js';
+// 撤销「删行」要把整条记录从软删里捞回来：restoreRecord 是唯一入口
+import { restoreRecord } from './recordStore.js';
 import {
   snapshotClipboard,
   looksTabular,
@@ -80,6 +86,7 @@ import {
   patchTableField,
   saveFieldDrawer,
   deleteTableField,
+  restoreTableField,
   setRowHeight,
   deleteRow,
   SHEET_TEMPLATES,
@@ -218,6 +225,11 @@ const clipboard = {
   labels: null,    // kind=row 的「列名 → 值」，跨表时列 key 对不上就用它
   labelTypes: null, // kind=row 的「列名 → 来源类型」，供 adaptClipValue 判能否转
   types: null,     // kind=row 的「列 key → 来源类型」
+  // 选项清单：单选 / 多选跨表粘贴要按「选项名」对齐，光有 value 不够
+  //（两张表的 value 是各自生成的 `标签-后缀`，原样搬过去就是认不出的内容 + 红点）。
+  sourceOptions: null,   // kind=cell 的来源列选项
+  optionsByKey: null,    // kind=row 的「列 key → 选项清单」
+  optionsByLabel: null,  // kind=row 的「列名 → 选项清单」
 };
 
 function cloneValue(value) {
@@ -263,17 +275,36 @@ export function toast(message, tone = 'success') {
 
 function markSaving() {
   const el = host?.querySelector('[data-save-state]');
-  if (!el) return;
-  el.textContent = '保存中…';
-  el.classList.add('is-saving');
+  if (el) {
+    el.textContent = '保存中…';
+    el.classList.add('is-saving');
+    el.classList.remove('is-dirty');
+  }
   clearTimeout(saveTimer);
+  const btn = host?.querySelector('[data-act="save"]');
+  if (btn) btn.textContent = '保存中…';
 }
 
 function markSaved() {
   const el = host?.querySelector('[data-save-state]');
-  if (!el) return;
-  el.textContent = '已保存到本地';
-  el.classList.remove('is-saving');
+  if (el) {
+    el.textContent = '已保存到本地';
+    el.classList.remove('is-saving', 'is-dirty');
+  }
+  const btn = host?.querySelector('[data-act="save"]');
+  if (btn) btn.textContent = '保存';
+}
+
+/** 有改动没落库：状态条变「未保存」，工具栏的保存按钮带上圆点。 */
+function markDirty() {
+  const el = host?.querySelector('[data-save-state]');
+  if (el) {
+    el.textContent = `● 未保存（${pendingRows.size} 行）`;
+    el.classList.remove('is-saving');
+    el.classList.add('is-dirty');
+  }
+  const btn = host?.querySelector('[data-act="save"]');
+  if (btn) btn.textContent = '● 保存';
 }
 
 function formatStamp(value) {
@@ -641,6 +672,7 @@ function toolbarHtml() {
       <svg class="wr-icon" aria-hidden="true"><use href="#ic-search"/></svg>
       <input type="search" data-search placeholder="搜索记录" value="${escapeHtml(state.search)}" spellcheck="false" />
     </label>
+    <button type="button" class="sh-btn" data-act="save" title="保存到本地（Ctrl+S）">${pendingRows.size ? '● 保存' : '保存'}</button>
     <button type="button" class="sh-btn is-primary" data-act="new-row">＋ 新建记录</button>
   </div>
   ${filterBarHtml(filterChips, sortChip)}`;
@@ -673,7 +705,7 @@ function renderSheet({ resetScroll = false } = {}) {
     <header class="sh-sheet-head">
       <h1 class="sh-sheet-title" data-act="rename-sheet" title="点击重命名">${escapeHtml(sheet.name)}</h1>
       <span class="sh-sheet-meta">${visibleFields().length} 字段 · ${total} 条记录</span>
-      <span class="sh-save" data-save-state>已保存到本地</span>
+      <span class="sh-save${pendingRows.size ? ' is-dirty' : ''}" data-save-state>${pendingRows.size ? `● 未保存（${pendingRows.size} 行）` : '已保存到本地'}</span>
     </header>
 
     ${toolbarHtml()}
@@ -951,6 +983,10 @@ export function openCurrentSheetMenu(anchorEl) {
 async function openSheet(sheetId, options = {}) {
   const sheet = state.sheets.find(item => String(item.id) === String(sheetId));
   if (!sheet) return;
+  // 换表前先把这张表的草稿落库：reloadRows 会整份重读，不刷就等于把用户的改动扔掉
+  if (String(state.sheet?.id ?? '') !== String(sheet.id) && pendingRows.size) {
+    await savePendingRows({ silent: true });
+  }
   // 换表就清掉抽屉跳转栈：别的表里的「上一条记录」与这里无关，
   // 留着只会让 Esc 把人带回一张不相干的记录上。
   if (String(state.sheet?.id ?? '') !== String(sheet.id)) resetNav();
@@ -984,8 +1020,10 @@ async function openSheet(sheetId, options = {}) {
   notifySheetList({ autoOpen: !!options.autoOpen });
 }
 
-function backToLibrary() {
+async function backToLibrary() {
   closeAllPanels();
+  // 回库前把草稿落库：库里显示的是库里的数，带着没保存的改动回去会显示旧值
+  if (pendingRows.size) await savePendingRows({ silent: true });
   state.view = 'library';
   state.sheet = null;
   state.fields = [];
@@ -998,6 +1036,8 @@ async function reloadFields() {
 }
 
 async function reloadRows() {
+  // 结构变了要重读：草稿还没落库就先写下去，否则重读会把它盖掉
+  if (pendingRows.size) await savePendingRows({ silent: true });
   state.rows = await readTableRows(state.sheet);
   state.rowsToken += 1;
   await reloadRelationTitles();
@@ -1038,17 +1078,61 @@ async function reloadRelationTitles() {
 // 单元格编辑
 // ==========================================
 
-// 同一行的写入必须串行：下拉多选连点、格式防抖、单元格提交可能同时在飞，
-// 后发先至会把旧快照写回去（表现就是「刚改的值自己弹回去了」）。
-// 队列里写的是行对象本身，执行时取最新值，所以连续修改不会互相覆盖。
-const rowWriteChains = new Map();
-function writeRow(row) {
-  const key = String(row.id);
-  const prev = rowWriteChains.get(key) || Promise.resolve();
-  const next = prev.catch(() => {}).then(() => saveTableRow(state.sheet, row, row.values));
-  rowWriteChains.set(key, next.catch(() => {}));
-  return next;
+// 草稿层：单元格改动先进内存（pendingRows），Ctrl+S / 点「保存」才落库。
+//
+// 为什么改成显式保存：以前每敲一个字就写一次库，用户既没有「还没保存」的知觉，
+// 也没有「不改了」的退路；改列类型时还会和写到一半的值打架。现在保存之前所有改动
+// 都只在 state.rows 里，连撤销/重做也全在内存完成 —— 撤销一下不再等于「又写一次库」。
+const pendingRows = new Map(); // rowId → row（值已经是内存里的最新态）
+
+function hasPendingEdits() {
+  return pendingRows.size > 0;
 }
+
+function writeRow(row) {
+  if (!row) return Promise.resolve();
+  pendingRows.set(String(row.id), row);
+  markDirty();
+  return Promise.resolve();
+}
+
+/**
+ * 真正落库的时刻。按入队顺序写，写完清空草稿。
+ * @param {{silent?:boolean}} [opts] silent = 不弹「已保存」（换表 / 退出前自动刷盘用）
+ */
+async function savePendingRows({ silent = false } = {}) {
+  if (!pendingRows.size) {
+    if (!silent) toast('没有需要保存的更改', 'info');
+    return true;
+  }
+  const sheet = state.sheet;
+  if (!sheet) return false;
+  const rows = [...pendingRows.values()];
+  markSaving();
+  try {
+    for (const row of rows) await saveTableRow(sheet, row, row.values);
+    for (const row of rows) pendingRows.delete(String(row.id));
+    await touchSheet(sheet.id);
+    markSaved();
+    if (!silent) toast(rows.length === 1 ? '已保存' : `已保存 ${rows.length} 行`);
+    return true;
+  } catch (error) {
+    markSaved();
+    markDirty();
+    toast(`保存失败：${error?.message || error}`, 'danger');
+    return false;
+  }
+}
+
+// 关窗前要问一句、Ctrl+S 要能落库 —— 都从这里取「表格有没有未保存的改动」
+registerDirtySource({
+  name: 'sheet',
+  hasPending: () => pendingRows.size > 0,
+  save: () => savePendingRows({ silent: true }),
+  describe: () => (state.sheet && pendingRows.size
+    ? `表格「${state.sheet.name}」还有 ${pendingRows.size} 行改动没保存`
+    : ''),
+});
 
 async function commitCell(field, row, cellEl, value) {
   const previous = row.values[field.key];
@@ -1059,28 +1143,16 @@ async function commitCell(field, row, cellEl, value) {
   }
   row.values[field.key] = value;
   if (cellEl) cellEl.innerHTML = renderCell(field, value, cellCtx(field, row));
-  markSaving();
-  try {
-    await writeRow(row);
-    await touchSheet(state.sheet.id);
-    markSaved();
-    registerCellUndo(
-      [{ row, field, before: previous, after: value }],
-      `${field.label || '单元格'} 改值`,
-      state.sheet?.id
-    );
-    // 标题类字段改动后，详情抽屉的标题也要跟着变 —— 简单起见重建抽屉不划算，
-    // 这里只在表格上体现；重开抽屉即最新。
-  } catch (error) {
-    row.values[field.key] = previous;
-    if (cellEl) cellEl.innerHTML = renderCell(field, previous, cellCtx(field, row));
-    markSaved();
-    toast(`保存失败：${error?.message || error}`, 'danger');
-  } finally {
-    // 编辑器被移除后焦点会落到 body，随后 Delete / ↑↓ / Enter 全部失灵。
-    // 只在「没人接手焦点」时把焦点还给单元格；用户点去别处就不抢。
-    focusIfIdle(cellEl);
-  }
+  // 只进草稿，不写库（Ctrl+S / 保存按钮才落库）
+  await writeRow(row);
+  registerCellUndo(
+    [{ row, field, before: previous, after: value }],
+    `${field.label || '单元格'} 改值`,
+    state.sheet?.id
+  );
+  // 编辑器被移除后焦点会落到 body，随后 Delete / ↑↓ / Enter 全部失灵。
+  // 只在「没人接手焦点」时把焦点还给单元格；用户点去别处就不抢。
+  focusIfIdle(cellEl);
 }
 
 function focusIfIdle(cellEl) {
@@ -1122,22 +1194,14 @@ async function applyCellBatch(items, sheetId) {
       if (hit) el.innerHTML = renderCell(hit.field, hit.value, cellCtx(hit.field, hit.row));
     });
   }
-  markSaving();
-  const written = new Set();
-  try {
-    for (const item of items) {
-      if (written.has(item.row)) continue;
-      written.add(item.row);
-      await writeRow(item.row);
-    }
-    if (sheetId) await touchSheet(sheetId);
-    markSaved();
-  } catch (error) {
-    markSaved();
-    toast(`撤销失败：${error?.message || error}`, 'danger');
+  // 撤销/重做也走草稿：改完还在内存里，用户愿意的话可以再按 Ctrl+S 落库
+  const staged = new Set();
+  for (const item of items) {
+    if (staged.has(item.row)) continue;
+    staged.add(item.row);
+    await writeRow(item.row);
   }
 }
-
 /**
  * 单元格改动登记到全局撤销栈。
  * changes = [{ row, field, before, after }]
@@ -1152,6 +1216,115 @@ function registerCellUndo(changes, label, sheetId) {
     label,
     undo: () => applyCellBatch(list.map(item => ({ row: item.row, field: item.field, value: item.before })), target),
     redo: () => applyCellBatch(list.map(item => ({ row: item.row, field: item.field, value: item.after })), target),
+  });
+}
+
+/* ───────────── 行 / 列改动的撤销 ─────────────
+ * 单元格只是「内容」。用户按 Ctrl+Z 时要撤掉的是「我刚才做的那件事」——
+ * 包括新建一列、删掉一行、把子项提到上一级。这些操作以前一律没进栈，
+ * 于是 Ctrl+Z 会跳过它们去撤更早的单元格编辑，表现就是「撤不动」。
+ */
+
+/** 字段（列）的完整定义快照 —— 撤销要用它整份放回去，key 不能变。 */
+function fieldSnapshot(field) {
+  if (!field || !field.key) return null;
+  return {
+    id: field.id ?? null,
+    key: field.key,
+    label: field.label || field.key,
+    type: field.type || 'text',
+    options: field.options ?? null,
+    width: field.width ?? null,
+    sort: Number(field.sort) || 0,
+    visible: field.visible == null ? 1 : (Number(field.visible) ? 1 : 0),
+    builtin: field.builtin == null ? 0 : Number(field.builtin),
+  };
+}
+
+async function afterFieldChange() {
+  await reloadFields();
+  renderSheet();
+}
+
+/** 新建列：撤销 = 删掉定义（值还在 record.custom 里，重做时自己回来）。 */
+function registerFieldCreateUndo(snapshot) {
+  if (!snapshot) return;
+  undoStack.push({
+    label: `新建列「${snapshot.label}」`,
+    undo: async () => { await deleteField(snapshot.id); await afterFieldChange(); },
+    redo: async () => { await restoreTableField(state.sheet, snapshot); await afterFieldChange(); },
+  });
+}
+
+/** 删列：撤销 = 把定义整份插回去 —— 同一个 key 一回来，那一列的值得立刻重新显示。 */
+function registerFieldDeleteUndo(snapshot, label) {
+  if (!snapshot) return;
+  undoStack.push({
+    label: label || `删除列「${snapshot.label}」`,
+    undo: async () => { await restoreTableField(state.sheet, snapshot); await afterFieldChange(); },
+    redo: async () => { await deleteField(snapshot.id); await afterFieldChange(); },
+  });
+}
+
+/** 改列（改名 / 改类型 / 改选项）：两个状态互相 patch。 */
+function registerFieldEditUndo(before, after) {
+  if (!before || !after) return;
+  const unchanged = before.label === after.label
+    && before.type === after.type
+    && String(before.options ?? '') === String(after.options ?? '');
+  if (unchanged) return;
+  const patchOf = snap => ({ label: snap.label, type: snap.type, options: snap.options });
+  undoStack.push({
+    label: `改列「${after.label}」`,
+    undo: async () => { await patchField(before.id, patchOf(before)); await afterFieldChange(); },
+    redo: async () => { await patchField(after.id, patchOf(after)); await afterFieldChange(); },
+  });
+}
+
+/** 新建行：撤销 = 软删，重做 = 恢复（值、sort、父行一起回来）。 */
+function registerRowCreateUndo(rowId, label) {
+  if (rowId == null) return;
+  undoStack.push({
+    label: label || '新建记录',
+    undo: async () => { await deleteRow(rowId); await reloadRows(); renderSheet(); },
+    redo: async () => { await restoreRecord(rowId); await reloadRows(); renderSheet(); },
+  });
+}
+
+/**
+ * 删行：撤销 = 恢复这一行 **并把它原来的子项挂回去**。
+ * deleteRow 会把子项提到上一级，只 restoreRecord 的话子项永远留在祖父下面，
+ * 用户看到的是「撤销了，但层级散了」。
+ */
+function registerRowDeleteUndo(rowId, childLinks, label) {
+  if (rowId == null) return;
+  const links = Array.isArray(childLinks) ? childLinks : [];
+  undoStack.push({
+    label: label || '删除记录',
+    undo: async () => {
+      await restoreRecord(rowId);
+      for (const link of links) await setRowParent(link.id, link.parent_id);
+      await reloadRows();
+      renderSheet();
+    },
+    redo: async () => {
+      await deleteRow(rowId);
+      await reloadRows();
+      renderSheet();
+    },
+  });
+}
+
+/** 改父行（提升一级这类）：父子两个状态互相切。 */
+function registerRowParentUndo(rowId, beforeParent, afterParent, label) {
+  if (rowId == null) return;
+  const before = Number(beforeParent) > 0 ? Number(beforeParent) : null;
+  const after = Number(afterParent) > 0 ? Number(afterParent) : null;
+  if (before === after) return;
+  undoStack.push({
+    label: label || '调整层级',
+    undo: async () => { await setRowParent(rowId, before); await reloadRows(); renderSheet(); },
+    redo: async () => { await setRowParent(rowId, after); await reloadRows(); renderSheet(); },
   });
 }
 
@@ -1420,6 +1593,7 @@ async function addRow() {
     toast(`新建记录失败：${error?.message || error}`, 'danger');
     return;
   }
+  registerRowCreateUndo(id, '新建记录');
   renderSheet();
 
   // 长表是分块渲染的，新记录在最后一块：先补块补到能看见它，再滚过去。
@@ -1455,12 +1629,14 @@ async function removeRow(row) {
   const title = rowTitle(row.values, state.fields);
   // 有子项时必须说清楚子项去哪了 —— 用户最怕的是「删一条，连带没了一整片」。
   const children = state.rows.filter(item => Number(item.parent_id) === Number(row.id));
+  // 子项会被提到上一级；撤销时要把它们原样挂回来，所以先记下原来的父行
+  const childLinks = children.map(item => ({ id: item.id, parent_id: row.parent_id ?? null }));
   const hint = children.length
     ? `<p style="margin:8px 0 0;color:var(--text-muted);">它下面的 ${children.length} 个子项会提到上一级，不会被一起删除。</p>`
     : '';
   window.showModal?.(
     '删除记录',
-    `<p style="margin:0;">删除「${escapeHtml(title)}」？此操作无法撤销。</p>${hint}`,
+    `<p style="margin:0;">删除「${escapeHtml(title)}」？</p>${hint}<p style="margin:8px 0 0;color:var(--text-muted);font-size:12px;">删错了按 Ctrl+Z 可以撤回。</p>`,
     null,
     async () => {
       try {
@@ -1472,7 +1648,8 @@ async function removeRow(row) {
       }
       closeAllPanels();
       renderSheet();
-      toast(children.length ? `记录已删除，${children.length} 个子项已提到上一级` : '记录已删除');
+      registerRowDeleteUndo(row.id, childLinks);
+      toast(children.length ? `记录已删除，${children.length} 个子项已提到上一级（Ctrl+Z 可撤回）` : '记录已删除（Ctrl+Z 可撤回）');
       return true;
     },
     { danger: true, btnText: '删除' }
@@ -1507,6 +1684,7 @@ async function addChildRow(parent) {
     toast(`加子项失败：${error?.message || error}`, 'danger');
     return;
   }
+  registerRowCreateUndo(id, '新建子项');
   collapsedVersion += 1;
   renderSheet();
   const cell = ensureRowRendered(id);
@@ -1532,6 +1710,7 @@ async function promoteRow(row) {
     await setRowParent(row.id, nextParent);
     await reloadRows();
     renderSheet();
+    registerRowParentUndo(row.id, parentId, nextParent, '提升一级');
     toast(nextParent ? '已提升一级' : '已提升为根记录');
   } catch (error) {
     toast(`提升失败：${error?.message || error}`, 'danger');
@@ -1799,6 +1978,12 @@ function copyCellToClipboard(field, row) {
   clipboard.sheetId = state.sheet?.id ?? '';
   clipboard.fieldKey = field.key;
   clipboard.fieldLabel = field.label || field.key;
+  // 选项清单跟着走：跨表按「选项名」对齐必须知道这个 value 对应的 label
+  clipboard.sourceOptions = (field.type === 'select' || field.type === 'multi_select')
+    ? fieldOptionsList(field)
+    : null;
+  clipboard.optionsByKey = null;
+  clipboard.optionsByLabel = null;
   // 顺带给系统剪贴板留一份纯文本，方便粘到外面
   const text = displayValue(field, row.values[field.key]);
   if (text) navigator.clipboard?.writeText(text).catch(() => {});
@@ -1820,10 +2005,18 @@ function copyRowToClipboard(row) {
   clipboard.labels = {};
   clipboard.labelTypes = {};
   clipboard.types = {};
+  clipboard.sourceOptions = null;
+  // 跨表按选项名对齐要用：key → 选项清单、列名 → 选项清单（两张表的列名/key 都不一定一样）
+  clipboard.optionsByKey = {};
+  clipboard.optionsByLabel = {};
   for (const field of state.fields) {
     if (!Object.prototype.hasOwnProperty.call(clipboard.values, field.key)) continue;
     clipboard.types[field.key] = field.type;
     const label = String(field.label || field.key).trim();
+    if (field.type === 'select' || field.type === 'multi_select') {
+      clipboard.optionsByKey[field.key] = fieldOptionsList(field);
+      if (label) clipboard.optionsByLabel[label] = clipboard.optionsByKey[field.key];
+    }
     if (label) {
       clipboard.labels[label] = clipboard.values[field.key];
       clipboard.labelTypes[label] = field.type;
@@ -1877,6 +2070,9 @@ function copySelectionToClipboard() {
         fieldKey: field.key,
         fieldLabel: field.label || field.key,
         fieldType: field.type,
+        // 选项清单也要带走：跨表按「选项名」对齐必须知道源表每个 value 对应哪个 label，
+        // 否则只能拿到一串 `处理中-4sv39`，粘过去就是红点 + 认不出的内容。
+        fieldOptions: (field.type === 'select' || field.type === 'multi_select') ? fieldOptionsList(field) : null,
         value: cloneValue(row.values[field.key]),
       };
     })
@@ -1890,6 +2086,9 @@ function copySelectionToClipboard() {
   clipboard.labels = null;
   clipboard.labelTypes = null;
   clipboard.types = null;
+  clipboard.sourceOptions = null;
+  clipboard.optionsByKey = null;
+  clipboard.optionsByLabel = null;
   clipboard.fieldKey = '';
   clipboard.fieldLabel = '';
   clipboard.rowLabel = `${items.length} 格`;
@@ -1932,6 +2131,17 @@ async function pasteCellFromClipboard(field, row, cellEl) {
   };
 
   if (clipboard.kind === 'cell') {
+    if (field.type === 'select' || field.type === 'multi_select') {
+      const aligned = alignChoiceForPaste(field, clipboard.sourceOptions, clipboard.value);
+      if (!aligned.ok) {
+        toast(aligned.missing
+          ? `目标列没有「${aligned.missing}」这个选项，先在字段设置里加一个再粘`
+          : '没有可粘贴的选项值', 'info');
+        return false;
+      }
+      await applyValue(aligned.value);
+      return true;
+    }
     const adapted = adaptClipValue(field, clipboard.fieldType, clipboard.value);
     if (adapted === null) {
       toast('字段类型不同，不能粘贴', 'info');
@@ -1958,6 +2168,18 @@ async function pasteCellFromClipboard(field, row, cellEl) {
       toast('复制的记录里没有这一列', 'info');
       return false;
     }
+    if (field.type === 'select' || field.type === 'multi_select') {
+      const sourceOptions = clipboard.optionsByKey?.[from] || clipboard.optionsByLabel?.[from] || null;
+      const aligned = alignChoiceForPaste(field, sourceOptions, value);
+      if (!aligned.ok) {
+        toast(aligned.missing
+          ? `目标列没有「${aligned.missing}」这个选项，先在字段设置里加一个再粘`
+          : '没有可粘贴的选项值', 'info');
+        return false;
+      }
+      await applyValue(aligned.value);
+      return true;
+    }
     const adapted = adaptClipValue(field, (clipboard.types?.[from] || clipboard.labelTypes?.[from] || field.type), value);
     if (adapted === null) {
       toast('字段类型不同，不能粘贴', 'info');
@@ -1970,12 +2192,37 @@ async function pasteCellFromClipboard(field, row, cellEl) {
 }
 
 /**
+ * 单格 / 整行粘贴时的选项对齐。
+ *
+ * 与块粘贴的区别：这里**不自动补选项** —— 贴一个格子就顺手改掉整列的定义太越界。
+ * 目标列没有同名选项就明说，让用户自己去字段设置里加。
+ *
+ * @returns {{ok:true, value:*}|{ok:false, missing:string}}
+ */
+function alignChoiceForPaste(field, sourceOptions, raw) {
+  const aligned = alignChoiceValues(
+    fieldOptionsList(field),
+    Array.isArray(sourceOptions) ? sourceOptions : [],
+    raw,
+    field.type === 'multi_select'
+  );
+  if (!aligned) return { ok: false, missing: '' };
+  if (aligned.created.length) return { ok: false, missing: aligned.created.map(item => item.label).join('、') };
+  return { ok: true, value: aligned.values };
+}
+
+/**
  * 粘贴多格。
  *
  * 同一张表内按**位置**（Excel 语义：复制 A1:B2 粘到 D5 就是 D5:E6）。
- * 跨表则按**列名优先**：两张表的列顺序往往不同，按位置会整块错位 ——
- * A 表第 2 列是「处理方」、B 表第 2 列是「时间」，按下标粘就是把处理方写进日期列。
- * 列名对不上再退到「同位置（类型合就用）」和「任一未被占用的同类型列」，都不行就跳过并报出列名。
+ *
+ * 跨表则先弹「列的对应关系」让用户确认：默认按列顺序，可以逐列改，
+ * 也可以一键按列名匹配。为什么不能再「列名优先 + 猜」：两张表的列顺序往往不同，
+ * 猜错了就是整块写错位，而粘贴是一次性覆盖 —— 用户按一次 Ctrl+Z 才知道写坏了。
+ *
+ * 单选 / 多选**按选项名对齐**（见 pasteMap.alignChoiceValues）：两张表的选项
+ * value 是各自生成的（`标签-后缀`），原样搬过去就会显示成一串认不出的字符
+ * 加左上角红点 —— 也就是「粘贴后选项内容不对」。
  */
 async function pasteBlockFromClipboard(cellEl) {
   const block = clipboard.block;
@@ -1986,45 +2233,128 @@ async function pasteBlockFromClipboard(cellEl) {
   const c0 = Number(cellEl.dataset.col);
   const sameTable = String(block.sheetId ?? '') === String(state.sheet?.id ?? '');
 
-  const { targets, skipped, byName } = resolveBlockTargets({
-    cols,
-    items: block.items,
-    anchorCol: c0,
-    sameTable,
-  });
-  const touchedRows = new Map();
-  for (const target of targets) {
-    const row = rows[r0 + target.dr];
-    if (!row) continue;
-    let entry = touchedRows.get(row.id);
-    if (!entry) { entry = { row, touched: false }; touchedRows.set(row.id, entry); }
-    entry.row.values[target.field.key] = target.value;
-    entry.touched = true;
+  const changes = [];
+  const skipped = [];
+  // 跨表粘贴可能给目标列带来新选项（源表有、目标表没有）。攒起来一次写，
+  // 并跟单元格一起算作「一步撤销」，否则 Ctrl+Z 会留下几个孤零零的新选项。
+  const optionPlan = new Map(); // field.key → { field, before, after, created:[] }
+
+  if (sameTable) {
+    const resolved = resolveBlockTargets({ cols, items: block.items, anchorCol: c0, sameTable: true });
+    resolved.skipped.forEach(item => skipped.push(item));
+    for (const target of resolved.targets) {
+      const row = rows[r0 + target.dr];
+      if (!row) { skipped.push({ label: target.field.label || target.field.key, reason: 'edge' }); continue; }
+      changes.push({ row, field: target.field, before: row.values[target.field.key], after: target.value });
+    }
+  } else {
+    // 来源列清单（按 dc 升序）：弹窗里一行一个
+    const sourceCols = [...new Map((block.items || []).map(item => [item.dc, item])).values()]
+      .sort((a, b) => a.dc - b.dc)
+      .map(item => ({
+        dc: Number(item.dc),
+        label: item.fieldLabel || item.fieldKey || `第 ${Number(item.dc) + 1} 列`,
+        type: item.fieldType || 'text',
+      }));
+    const picked = await openPasteMapModal({ source: sourceCols, target: cols });
+    if (!picked) { toast('已取消粘贴', 'info'); return false; }
+
+    const byDc = new Map(picked.map(pair => [Number(pair.dc), pair.field]));
+    for (const item of block.items) {
+      const field = byDc.get(Number(item.dc));
+      if (!field) continue; // 用户把这一列设成「不粘贴」
+      const row = rows[r0 + item.dr];
+      if (!row) { skipped.push({ label: field.label || field.key, reason: 'edge' }); continue; }
+      const after = crossValueFor(field, item, optionPlan);
+      if (after === null) { skipped.push({ label: field.label || field.key, reason: 'type' }); continue; }
+      changes.push({ row, field, before: row.values[field.key], after });
+    }
   }
 
-  if (!touchedRows.size) {
+  if (!changes.length) {
     const names = skipped.slice(0, 3).map(item => item.label).join('、');
-    toast(skipped.length ? `目标表里没有能接住这些值的列（${names}）` : '放不下：目标位置超出表格范围', 'info');
+    toast(skipped.length ? `没有能接住这些值的列（${names}）` : '放不下：目标位置超出表格范围', 'info');
     return false;
   }
-  markSaving();
-  try {
-    for (const { row, touched } of touchedRows.values()) {
-      if (touched) await writeRow(row);
+
+  const sheetId = state.sheet?.id;
+  // 1) 新选项先就位。顺序不能反：先写值再补选项，那一瞬间渲染会带红点。
+  const plans = [...optionPlan.values()].filter(plan => plan.created.length);
+  for (const plan of plans) {
+    try {
+      await patchField(plan.field.id, { options: plan.after });
+      plan.field.options = plan.after;
+    } catch (error) {
+      toast(`新增选项失败：${error?.message || error}`, 'danger');
     }
-    await touchSheet(state.sheet.id);
-    markSaved();
-    clearSelection();
-    renderSheet();
-    const skippedText = skipped.length ? `，跳过 ${skipped.length} 列（${skipped.slice(0, 3).map(item => item.label).join('、')}）` : '';
-    const nameText = !sameTable && byName ? `，按列名对位 ${byName} 列` : '';
-    toast(`已粘贴 ${targets.length} 格${nameText}${skippedText}`);
-    return true;
-  } catch (error) {
-    markSaved();
-    toast(`粘贴失败：${error?.message || error}`, 'danger');
-    return false;
   }
+
+  // 2) 写值（内存 + 落库 + 重画），再登记撤销
+  await applyCellBatch(changes.map(item => ({ row: item.row, field: item.field, value: item.after })), sheetId);
+
+  if (plans.length) {
+    const applyItems = changes.map(item => ({ row: item.row, field: item.field, value: item.after }));
+    undoStack.push({
+      label: `跨表粘贴 ${changes.length} 格`,
+      undo: async () => {
+        await applyCellBatch(changes.map(item => ({ row: item.row, field: item.field, value: item.before })), sheetId);
+        for (const plan of plans) {
+          await patchField(plan.field.id, { options: plan.before });
+          plan.field.options = plan.before;
+        }
+        await reloadFields();
+        renderSheet();
+      },
+      redo: async () => {
+        for (const plan of plans) {
+          await patchField(plan.field.id, { options: plan.after });
+          plan.field.options = plan.after;
+        }
+        await applyCellBatch(applyItems, sheetId);
+      },
+    });
+  } else {
+    registerCellUndo(changes, `粘贴 ${changes.length} 格`, sheetId);
+  }
+
+  clearSelection();
+  renderSheet();
+  const skippedText = skipped.length ? `，跳过 ${skipped.length} 列（${skipped.slice(0, 3).map(item => item.label).join('、')}）` : '';
+  const optionText = plans.length ? `，新增 ${plans.reduce((sum, plan) => sum + plan.created.length, 0)} 个选项` : '';
+  toast(`已粘贴 ${changes.length} 格${optionText}${skippedText}`);
+  return true;
+}
+
+/**
+ * 跨表粘贴时把一格源值转成目标列吃得下的值。
+ *
+ * 单选 / 多选走 alignChoiceValues（按选项名对齐，必要时给目标列补选项）；
+ * 其余类型走 adaptClipValue（类型兜底）。返回 null = 这一列吃不下。
+ */
+function crossValueFor(field, item, optionPlan) {
+  if (field.type === 'select' || field.type === 'multi_select') {
+    const sourceOptions = Array.isArray(item.fieldOptions) ? item.fieldOptions : [];
+    const aligned = alignChoiceValues(
+      fieldOptionsList(field),
+      sourceOptions,
+      item.value,
+      field.type === 'multi_select'
+    );
+    if (!aligned) return null;
+    if (aligned.created.length) {
+      const plan = optionPlan.get(field.key)
+        || { field, before: field.options ?? null, options: fieldOptionsList(field).map(option => ({ ...option })), created: [] };
+      aligned.created.forEach(option => {
+        if (plan.options.some(exist => String(exist.label).toLowerCase() === String(option.label).toLowerCase())) return;
+        plan.options.push(option);
+        plan.created.push(option);
+      });
+      plan.after = mergeFieldOptions(field, { source: 'custom', options: plan.options });
+      optionPlan.set(field.key, plan);
+    }
+    return aligned.values;
+  }
+  return adaptClipValue(field, item.fieldType, item.value);
 }
 
 async function pasteRowFromClipboard(targetRows) {
@@ -2044,24 +2374,46 @@ async function pasteRowFromClipboard(targetRows) {
     crossTable,
   });
 
-  if (!targets.length) {
-    toast('目标表里没有能对上的列，先确认两边的列名', 'info');
-    return false;
-  }
-  try {
-    for (const row of rows) {
-      for (const { field, value } of targets) row.values[field.key] = value;
-      await writeRow(row);
+  // 单选 / 多选要再对一次「选项名」：resolveRowTargets 用的是 adaptClipValue，
+  // 类型相同它就只克隆值 —— 跨表时那串 value 在目标表里根本不存在，粘过去就是
+  // 认不出的内容加左上角红点（用户报的「选项内容不对」）。
+  const aligned = [];
+  const blocked = [];
+  for (const target of targets) {
+    const { field, value } = target;
+    if (field.type === 'select' || field.type === 'multi_select') {
+      const sourceOptions = clipboard.optionsByKey?.[field.key]
+        || clipboard.optionsByLabel?.[String(field.label || field.key).trim()]
+        || null;
+      const result = alignChoiceForPaste(field, sourceOptions, value);
+      if (!result.ok) { blocked.push(field.label || field.key); continue; }
+      aligned.push({ field, value: result.value });
+      continue;
     }
-    await touchSheet(state.sheet.id);
-  } catch (error) {
-    toast(`粘贴失败：${error?.message || error}`, 'danger');
+    aligned.push({ field, value });
+  }
+
+  if (!aligned.length) {
+    toast('目标表里没有能对上的列，先确认两边的列名 / 选项是否一致', 'info');
     return false;
   }
+
+  const sheetId = state.sheet?.id;
+  const changes = [];
+  for (const row of rows) {
+    for (const { field, value } of aligned) {
+      changes.push({ row, field, before: row.values[field.key], after: value });
+    }
+  }
+  await applyCellBatch(changes.map(item => ({ row: item.row, field: item.field, value: item.after })), sheetId);
+  registerCellUndo(changes, `粘贴 ${changes.length} 格`, sheetId);
+
   clearSelection();
   renderSheet();
-  const skippedText = skipped.length ? `，跳过 ${skipped.length} 列` : '';
-  toast(`${rows.length > 1 ? `已粘贴到 ${rows.length} 行` : '已粘贴记录内容'}${skippedText}`);
+  const skipCount = skipped.length + blocked.length;
+  const skippedText = skipCount ? `，跳过 ${skipCount} 列` : '';
+  const blockedText = blocked.length ? `（${blocked.slice(0, 3).join('、')} 目标列没有同名选项）` : '';
+  toast(`${rows.length > 1 ? `已粘贴到 ${rows.length} 行` : '已粘贴记录内容'}${skippedText}${blockedText}`);
   return true;
 }
 
@@ -2506,19 +2858,9 @@ async function applyPastedChanges(changes, label, skipped = 0, failedImages = 0)
   for (const change of changes) touched.set(String(change.row.id), change.row);
 
   const sheetId = state.sheet?.id;
-  markSaving();
-  try {
-    for (const row of touched.values()) await writeRow(row);
-    await touchSheet(state.sheet.id);
-    markSaved();
-    registerCellUndo(changes, `${label} ${changes.length} 格`, sheetId);
-  } catch (error) {
-    markSaved();
-    toast(`粘贴失败：${error?.message || error}`, 'danger');
-    await reloadRows();
-    renderSheet();
-    return false;
-  }
+  // 进草稿：写库交给 Ctrl+S / 保存按钮（撤销也是一步退回，不产生新的落库）
+  for (const row of touched.values()) await writeRow(row);
+  registerCellUndo(changes, `${label} ${changes.length} 格`, sheetId);
 
   // 整表重绘而不是只改受影响的格子：附件列要重新渲染缩略图，
   // 单格 innerHTML 换不掉图片节点（renderCell 会重建 img，但尺寸/折叠角标要重算）。
@@ -2953,12 +3295,28 @@ function openFieldPanelFor(field, { mode = 'edit', sort = null } = {}) {
         }
         await reloadFields();
         renderSheet();
+        // 登记撤销。以前这里什么都不记 —— 用户建完列按 Ctrl+Z 完全没反应，
+        // 反而把更早的单元格改动静静撤掉了。
+        if (mode === 'edit' && field) {
+          registerFieldEditUndo(fieldSnapshot(field), {
+            ...fieldSnapshot(field),
+            label: payload.label,
+            type: payload.type,
+            options: optionsJson,
+          });
+        } else {
+          // createField 会返回新建的那一条；万一拿不到（老路径），
+          // 就在刷新后的字段表里按 label + sort 兜一把。
+          const created = state.fields.find(item => item.label === payload.label && Number(item.sort) === Number(sort));
+          registerFieldCreateUndo(fieldSnapshot(created));
+        }
       } catch (error) {
         toast(`保存字段失败：${error?.message || error}`, 'danger');
       }
     },
     onDelete: async target => {
       if (!target) return;
+      const snapshot = fieldSnapshot(target);
       try {
         await deleteField(target.id);
         await reloadFields();
@@ -2967,7 +3325,9 @@ function openFieldPanelFor(field, { mode = 'edit', sort = null } = {}) {
         return;
       }
       renderSheet();
-      toast(`已删除「${target.label}」`);
+      // 删列也要能撤：撤销时把定义整份插回同一个 key，这一列的值立刻回来
+      registerFieldDeleteUndo(snapshot);
+      toast(`已删除「${target.label}」，Ctrl+Z 可撤回`);
     },
   });
 }
@@ -3660,6 +4020,9 @@ async function fillCells(coords, rawValue) {
 async function bulkApplyToFields(action, widthValue) {
   const fields = pickedFieldKeys().map(key => state.fields.find(field => field.key === key)).filter(Boolean);
   if (!fields.length) return;
+  // 批量删列 / 批量改宽度都要能一步撤回：先把旧状态拍下来
+  const deletedSnaps = action === 'delete' ? fields.map(fieldSnapshot).filter(Boolean) : [];
+  const widthBefore = action === 'width' ? fields.map(field => ({ id: field.id, width: field.width })) : [];
   try {
     for (const field of fields) {
       if (action === 'width') {
@@ -3675,6 +4038,32 @@ async function bulkApplyToFields(action, widthValue) {
     return;
   }
   const label = action === 'width' ? '列宽已更新' : action === 'hide' ? '已隐藏所选列' : '已删除所选列';
+  if (deletedSnaps.length) {
+    undoStack.push({
+      label: `删除 ${deletedSnaps.length} 列`,
+      undo: async () => {
+        for (const snap of deletedSnaps) await restoreTableField(state.sheet, snap);
+        await afterFieldChange();
+      },
+      redo: async () => {
+        for (const snap of deletedSnaps) await deleteField(snap.id);
+        await afterFieldChange();
+      },
+    });
+  } else if (widthBefore.length) {
+    const widthAfter = fields.map(field => ({ id: field.id, width: field.width }));
+    undoStack.push({
+      label: `调整 ${widthBefore.length} 列宽度`,
+      undo: async () => {
+        for (const item of widthBefore) await patchField(item.id, { width: item.width });
+        await afterFieldChange();
+      },
+      redo: async () => {
+        for (const item of widthAfter) await patchField(item.id, { width: item.width });
+        await afterFieldChange();
+      },
+    });
+  }
   clearSelection();
   await reloadFields();
   renderSheet();
@@ -4222,6 +4611,11 @@ function onHostClick(event) {
     if (act === 'filter') { openFilterPanel(actEl, { fields: state.fields, filters: state.filters, onApply: applyFilters }); return; }
     if (act === 'sort') { openSortPanel(actEl, { fields: state.fields, sorts: state.sorts, onApply: applySorts }); return; }
     if (act === 'rename-sheet') { renameSheet(); return; }
+    if (act === 'save') {
+      // 用户主动按的保存：失败要说出来，不能静默
+      savePendingRows().catch(error => toast(`保存失败：${error?.message || error}`, 'danger'));
+      return;
+    }
     if (act === 'sheet-menu') { openSheetMenu(actEl); return; }
   }
 

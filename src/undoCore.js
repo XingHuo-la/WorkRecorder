@@ -9,7 +9,9 @@
 // 命令模式：每个操作登记一对反向/正向动作，栈里只存数据不存 SQL。
 // 不允许在 undo() 里再 push —— applying 期间 push 被直接丢弃，这是硬约束。
 
-const DEFAULT_LIMIT = 120;
+// 上限别设小：用户的原话是「撤回到我刚打开这张表的状态」，那可能是几百步。
+// 条目里存的是行/字段的引用与值，不是整表快照，500 条也就几十 KB。
+const DEFAULT_LIMIT = 500;
 const DEFAULT_MERGE_WINDOW = 800;
 
 export function createUndoStack(options = {}) {

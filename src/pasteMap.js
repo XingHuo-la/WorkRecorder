@@ -189,3 +189,70 @@ export function resolveRowTargets({ fields, values, labels, types, labelTypes, c
   }
   return { targets, skipped };
 }
+
+/**
+ * 单选 / 多选跨表粘贴：值必须按**选项名**对齐，不能把 value 原样搬。
+ *
+ * 为什么：两个表各自生成的选项 value 是 `标签-随机后缀`（sheetPanels 建选项时
+ * 就是 `${label}-${Date.now()...}`）。A 表的「处理中」value 是 `处理中-4sv39`，
+ * B 表同名选项的 value 是 `处理中-a1b2`。把 A 的 value 搬进 B 的单元格，
+ * 渲染时 resolveOption 找不到 → 原样显示成一串 `处理中-4sv39` 加左上角红点，
+ * 也就是用户看到的「粘贴后选项内容不对」。
+ *
+ * 正确做法：源 value → 源选项的 label → 目标表里同名的选项 → 用目标那边的 value。
+ * 目标表没有同名选项时，把源选项整个搬过去（连颜色），而不是塞一个认不出的值。
+ *
+ * @param {object[]} targetOptions 目标列现有选项
+ * @param {object[]} sourceOptions 源列现有选项
+ * @param {*} value 源单元格值（单选是字符串，多选是数组）
+ * @param {boolean} multiple 目标列是否多选
+ * @returns {{values:*[], created:object[], matched:number}|null} null = 一个都落不下
+ */
+export function alignChoiceValues(targetOptions, sourceOptions, value, multiple) {
+  const list = Array.isArray(value)
+    ? value
+    : (value == null || value === '' ? [] : [value]);
+  if (!list.length) return null;
+
+  const byLabel = new Map();
+  for (const option of Array.isArray(targetOptions) ? targetOptions : []) {
+    const label = String(option?.label ?? option?.value ?? '').trim().toLowerCase();
+    if (label) byLabel.set(label, option);
+  }
+  const byValue = new Map();
+  for (const option of Array.isArray(sourceOptions) ? sourceOptions : []) {
+    const key = String(option?.value ?? option?.label ?? '').trim();
+    if (key) byValue.set(key, option);
+  }
+
+  const out = [];
+  const created = [];
+  let matched = 0;
+
+  for (const raw of list) {
+    const key = String(raw ?? '').trim();
+    if (!key) continue;
+    const source = byValue.get(key);
+    // 源列里找不到：值本身可能就是一个标签（历史数据 / 手写值），按标签试
+    const label = String(source?.label ?? key).trim();
+    if (!label) continue;
+    const hit = byLabel.get(label.toLowerCase());
+    if (hit) {
+      out.push(String(hit.value ?? hit.label));
+      matched += 1;
+      continue;
+    }
+    const born = {
+      value: label,
+      label,
+      color: source?.color || null,
+      tone: source?.tone || null,
+    };
+    created.push(born);
+    byLabel.set(label.toLowerCase(), born);
+    out.push(born.value);
+  }
+
+  if (!out.length) return null;
+  return { values: multiple ? out : out[0], created, matched };
+}

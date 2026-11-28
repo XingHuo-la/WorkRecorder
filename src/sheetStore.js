@@ -1357,11 +1357,12 @@ export async function createTableField(table, { label, type = 'text', options = 
   // readTableFields 读不到（它只认 field_def），界面表现为「加了字段但没出现」。
   const existing = await readTableFields(table);
   const nextSort = sort == null ? (existing.length ? Math.max(...existing.map(item => Number(item.sort) || 0)) + 1 : 0) : sort;
+  const key = newFieldKey();
   await db().dbExecute(
     'INSERT INTO field_def (entity, key, label, type, options, sort, visible, builtin) VALUES (?, ?, ?, ?, ?, ?, 1, 0)',
     [
       'log',
-      newFieldKey(),
+      key,
       String(label || '新字段').trim(),
       type,
       // 与 createField 同一条坑：已经序列化好的 JSON 不能再过一遍 serializeOptions，
@@ -1370,7 +1371,10 @@ export async function createTableField(table, { label, type = 'text', options = 
       nextSort,
     ]
   );
-  return null;
+  // 返回新建的那一条：撤销「新建列」要拿它的 id + key 才能原样放回去。
+  // 老调用方忽略返回值，多返回一个对象不会影响任何人。
+  const rows = await readTableFields(table);
+  return rows.find(item => item.key === key) || null;
 }
 
 export async function patchTableField(table, fieldId, patch) {
@@ -1428,6 +1432,44 @@ export async function deleteTableField(table, fieldId) {
   // 与老的基础表一致：不拦 builtin。删掉 text 这类内置列会让快速记录找不到落点，
   // 但那是用户明确按下的删除 —— 拦住反而和以前不一样。
   await db().dbExecute('DELETE FROM field_def WHERE id = ?', [fieldId]);
+}
+
+/**
+ * 把一条字段定义「原样放回去」：撤销删列 / 重做建列用。
+ *
+ * 为什么不直接再调一次 createTableField：那会生成**新的 key 和新的 sort**。
+ * key 一变，record.custom 里按旧 key 存着的值就再也读不出来 —— 用户看到的是
+ * 「撤销回来了，但那一列的数据全空了」，比不撤销更糟。所以这里必须整份写回
+ * （id / key / options / width / sort 一个都不能省）。
+ *
+ * @param {object} table 表（决定写 field_def 还是 sheet_field）
+ * @param {{id?:number|null,key:string,label?:string,type?:string,options?:string|object|null,
+ *          width?:number|null,sort?:number,visible?:number,builtin?:number}} snap
+ */
+export async function restoreTableField(table, snap) {
+  if (!table || !snap || !snap.key) return;
+  const options = snap.options == null
+    ? null
+    : (typeof snap.options === 'string' ? snap.options : serializeOptions(snap.options));
+  const type = snap.type || 'text';
+  const width = snap.width == null ? defaultWidthFor(type) : Number(snap.width);
+  const sort = Number(snap.sort) || 0;
+  const visible = snap.visible == null ? 1 : (Number(snap.visible) ? 1 : 0);
+
+  if (table.kind !== TABLE_KIND_PRESET) {
+    await db().dbExecute(
+      `INSERT OR REPLACE INTO sheet_field (id, sheet_id, key, label, type, options, width, sort, visible)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [snap.id ?? null, table.id, snap.key, snap.label || snap.key, type, options, width, sort, visible]
+    );
+    return;
+  }
+
+  await db().dbExecute(
+    `INSERT OR REPLACE INTO field_def (id, entity, key, label, type, options, width, sort, visible, builtin)
+     VALUES (?, 'log', ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [snap.id ?? null, snap.key, snap.label || snap.key, type, options, width, sort, visible, Number(snap.builtin) || 0]
+  );
 }
 
 export async function listViews(tableId) {

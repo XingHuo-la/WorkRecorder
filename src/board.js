@@ -18,6 +18,8 @@ import { undoStack } from './undoCore.js';
 import { openRowDrawer } from './rowDrawer.js';
 import { escapeHtml } from './htmlUtils.js';
 import { logToFile } from './logger.js';
+// Ctrl+S / 关窗提示要知道白板有没有没落库的东西
+import { registerDirtySource } from './saveGuard.js';
 
 /* ───────────── 常量 ───────────── */
 
@@ -525,6 +527,13 @@ function mountDom() {
     menu: document.getElementById('bd-menu'),
     elById: new Map(),
   };
+  // 「已同步」那枚小字也当保存按钮用：用户要的是「能主动保存一下」，
+  // 不必为此在画布上再摆一个按钮。
+  if (dom.saveBox) {
+    dom.saveBox.style.cursor = 'pointer';
+    dom.saveBox.title = '立即保存（Ctrl+S）';
+    dom.saveBox.addEventListener('click', () => { void flushBoard(); });
+  }
   return dom;
 }
 
@@ -1658,8 +1667,18 @@ function fitViewIfFirstPaint(force = false) {
 /** 视图被切走时把还没落库的位置刷下去，避免「刚拖完就切页」丢位置。 */
 export async function flushBoard() {
   clearTimeout(flushTimer);
+  if (!state.dirty.size) { flashSaved(); return; }
   await flushDirty();
 }
+
+// 白板的位置改动是「拖完 420ms 自动落库」的批处理，不是草稿 ——
+// 但 Ctrl+S 与关窗判断仍然要能问到它（刚拖完就关窗口的那一下正在这里）。
+registerDirtySource({
+  name: 'board',
+  hasPending: () => state.dirty.size > 0,
+  save: () => flushDirty(),
+  describe: () => (state.dirty.size ? `白板上有 ${state.dirty.size} 张便签的位置没保存` : ''),
+});
 
 /** 路由切进白板时调用：重扫一次，让别处新建的记录也能上画布。 */
 export async function refreshBoard() {
