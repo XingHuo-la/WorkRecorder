@@ -3,7 +3,7 @@
 // 这一组断言盯的是「值有没有写进对的列」——真实事故不是崩溃，而是**悄悄错位**：
 // A 表第 2 列是「处理方」、B 表第 2 列是「时间」，按下标粘就把处理方写进了日期列。
 import assert from 'node:assert/strict';
-import { adaptClipValue, resolveBlockTargets, resolveRowTargets, alignChoiceValues } from '../src/pasteMap.js';
+import { adaptClipValue, resolveBlockTargets, resolveRowTargets, alignChoiceValues, normalizeClipboardText } from '../src/pasteMap.js';
 
 const results = [];
 const test = (name, fn) => {
@@ -269,6 +269,34 @@ test('选项对齐：不污染入参', () => {
   assert.equal(target.length, 1);
   assert.equal(target[0].value, 'a');
   assert.equal(source.length, 1);
+});
+
+// ---------- 剪贴板文本归一化（判断「系统剪贴板还是不是我那份」用） ----------
+
+test('剪贴板比较：CRLF 与 LF 视为同一份', () => {
+  assert.equal(normalizeClipboardText('a\tb\r\nc\td'), normalizeClipboardText('a\tb\nc\td'));
+});
+
+test('剪贴板比较：末尾多一个换行不算变心', () => {
+  assert.equal(normalizeClipboardText('a\tb\n'), normalizeClipboardText('a\tb'));
+  assert.equal(normalizeClipboardText('a\tb\r\n'), normalizeClipboardText('a\tb'));
+});
+
+test('剪贴板比较：孤立回车也归一', () => {
+  assert.equal(normalizeClipboardText('a\rb'), 'a\nb');
+});
+
+test('剪贴板比较：内容不同不能算同一份', () => {
+  assert.notEqual(normalizeClipboardText('外部内容'), normalizeClipboardText('行一\t行二'));
+});
+
+test('剪贴板比较：中间的空行要保留（只吃尾部）', () => {
+  assert.equal(normalizeClipboardText('a\n\nb'), 'a\n\nb');
+});
+
+test('剪贴板比较：null / undefined 当空串', () => {
+  assert.equal(normalizeClipboardText(null), '');
+  assert.equal(normalizeClipboardText(undefined), '');
 });
 
 // ---------- 汇总 ----------

@@ -191,6 +191,17 @@ export function resolveRowTargets({ fields, values, labels, types, labelTypes, c
 }
 
 /**
+ * 剪贴板文本归一化后再比较：用来判断「系统剪贴板里还是不是我上次写进去的那份」。
+ *
+ * 为什么要归一：写进去的是 `\n` 分隔的 TSV，从系统剪贴板读回来可能是 `\r\n`
+ * （Windows 某些路径会补回车），部分应用还会在末尾多留一个换行。逐字节比会把
+ * 「同一份内容」判成「用户在别处复制过」，块粘贴于是全部退化成外部粘贴。
+ */
+export function normalizeClipboardText(text) {
+  return String(text ?? '').replace(/\r\n?/g, '\n').replace(/\n+$/, '');
+}
+
+/**
  * 单选 / 多选跨表粘贴：值必须按**选项名**对齐，不能把 value 原样搬。
  *
  * 为什么：两个表各自生成的选项 value 是 `标签-随机后缀`（sheetPanels 建选项时

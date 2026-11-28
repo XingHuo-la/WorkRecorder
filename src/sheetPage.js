@@ -9,7 +9,7 @@ import { escapeHtml } from './htmlUtils.js';
 import { flattenVisibleTree, moveCandidates } from './recordTree.js';
 import { serializeTSV, parseTSV, createGrid, resolveKeyIntent } from './gridCore.js';
 // 内部剪贴板的「值 → 哪一列」决策：纯函数放在 pasteMap，能单测（跨表最容易出错的就是这里）
-import { adaptClipValue, resolveBlockTargets, resolveRowTargets, alignChoiceValues } from './pasteMap.js';
+import { adaptClipValue, resolveBlockTargets, resolveRowTargets, alignChoiceValues, normalizeClipboardText } from './pasteMap.js';
 // 填充柄 / 拖行下缘：和基础表共用同一套手势实现（gridGestures）。
 // 以前这两样只长在基础表里，空白表没有 —— 也正是「两套表格」最直接的体感来源。
 import { mountFillHandle, mountRowResizer } from './gridGestures.js';
@@ -230,6 +230,11 @@ const clipboard = {
   sourceOptions: null,   // kind=cell 的来源列选项
   optionsByKey: null,    // kind=row 的「列 key → 选项清单」
   optionsByLabel: null,  // kind=row 的「列名 → 选项清单」
+  // 复制那一刻我们写进系统剪贴板的纯文本原文。
+  // 粘贴时拿它跟系统剪贴板的当前内容比：一致 = 还是我们那份（内部剪贴板可以接管，
+  // 能搬图片/选项这类纯文本装不下的值）；不一致 = 用户在别的应用复制过东西，
+  // 内部那份必须让位，否则「外面复制一段话回来粘」永远粘成上一次复制的行。
+  systemText: '',
 };
 
 function cloneValue(value) {
@@ -239,6 +244,27 @@ function cloneValue(value) {
 
 function hasInternalClipboard() {
   return clipboard.kind === 'cell' || clipboard.kind === 'row' || clipboard.kind === 'block';
+}
+
+/**
+ * 复制时顺手往系统剪贴板写一份纯文本（方便粘到 Excel / 记事本），
+ * 并把原文记下来当「这份内容还是我写的」的凭据 —— 见 clipboard.systemText。
+ *
+ * 写失败（没权限 / 非 Tauri 环境）就把凭据清空：那种情况下系统剪贴板里本来就
+ * 没有我们的内容，粘贴时按老规矩让内部剪贴板接管，别把功能一起关掉。
+ */
+function writeSystemClipboard(text) {
+  const value = String(text ?? '');
+  clipboard.systemText = value;
+  if (!value) return;
+  try {
+    const task = navigator.clipboard?.writeText(value);
+    if (task && typeof task.catch === 'function') {
+      task.catch(() => { if (clipboard.systemText === value) clipboard.systemText = ''; });
+    }
+  } catch (error) {
+    clipboard.systemText = '';
+  }
 }
 
 // ==========================================
@@ -1986,7 +2012,8 @@ function copyCellToClipboard(field, row) {
   clipboard.optionsByLabel = null;
   // 顺带给系统剪贴板留一份纯文本，方便粘到外面
   const text = displayValue(field, row.values[field.key]);
-  if (text) navigator.clipboard?.writeText(text).catch(() => {});
+  if (text) writeSystemClipboard(text);
+  else clipboard.systemText = '';
   toast('已复制该单元格，选中目标单元格后 Ctrl+V 粘贴');
 }
 
@@ -2022,6 +2049,11 @@ function copyRowToClipboard(row) {
       clipboard.labelTypes[label] = field.type;
     }
   }
+  // 整行也往系统剪贴板写一份（一行 TSV）：既方便直接粘到 Excel，也让「系统剪贴板
+  // 里还是不是我这份」有据可查。以前整行复制什么都不写 —— 于是在别的应用复制一段话
+  // 回来粘，粘到的永远是上一次复制的那一行（用户 2026-11-28 报的就是这个）。
+  const line = visibleOf(state.fields).map(field => displayValue(field, clipboard.values[field.key]));
+  writeSystemClipboard(serializeTSV([line]));
   toast('已复制整行，选中目标行后 Ctrl+V 粘贴');
 }
 
@@ -2108,11 +2140,11 @@ function copySelectionToClipboard() {
       }
       lines.push(line);
     }
-    navigator.clipboard?.writeText(serializeTSV(lines)).catch(() => {});
+    writeSystemClipboard(serializeTSV(lines));
   } catch (error) {
     // 写不进系统剪贴板不影响内部复制，静默即可
+    clipboard.systemText = '';
   }
-
   toast(`已复制 ${items.length} 格，选中目标单元格后 Ctrl+V 粘贴`);
   return true;
 }
@@ -4926,16 +4958,22 @@ export async function initSheetPage() {
     ensureGrid();
     mountGestures(host);
 
-    // Ctrl+C / Ctrl+V：都走内部剪贴板（能搬图片等复杂值）。
-    // 内部剪贴板不写系统剪贴板，所以必须拦 keydown；没内容时才走系统粘贴的 paste 事件。
+    // Ctrl+C / Ctrl+X：必须拦 keydown（内部剪贴板能搬图片等纯文本装不下的值，
+    // 而系统剪贴板只会拿到一份显示文本）。
+    //
+    // Ctrl+V 不在这里 —— 它挪到下面的 paste 事件里了。原因：要不要用内部剪贴板，
+    // 取决于「系统剪贴板里还是不是我们上次写进去的那份」，而这个信息只有 paste
+    // 事件的 clipboardData 拿得到。以前 keydown 里第一件事就是
+    // `if (!hasInternalClipboard()) return`，于是「在别的应用复制一段话回来粘」
+    // 永远粘成上一次复制的那一行（用户 2026-11-28 报的问题）。
     document.addEventListener('keydown', event => {
       if (state.view !== 'sheet' || !host) return;
       if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
       const key = String(event.key).toLowerCase();
-      if (key !== 'c' && key !== 'v' && key !== 'x') return;
+      if (key !== 'c' && key !== 'x') return;
       const typing = document.activeElement?.closest?.('input, textarea, select, [contenteditable="true"]');
       if (typing || document.querySelector('.ft-cell-editing')) return;
-      // 导入弹层开着时，内部剪贴板的 Ctrl+V 会把内容粘到弹层背后的表格上 ——
+      // 导入弹层开着时，内部剪贴板的复制会把弹层背后的表格当成来源 ——
       // 用户明明是在等「把剪贴板里的表格导进来」。所有全局弹层一律让路。
       if (isCapturing()) return;
       const modalOverlay = document.getElementById('global-modal-overlay');
@@ -4949,40 +4987,19 @@ export async function initSheetPage() {
 
       // Ctrl+X：先复制再清空。整行不在此列 —— 整行剪切要连带删行，
       // 那是行菜单的语义，不该被一个快捷键顺手做掉。
-      if (key === 'x') {
-        if (String(window.getSelection() || '')) return;
-        const snap = grid ? grid.sel.snapshot() : null;
-        if (snap && snap.size >= 1 && snap.mode !== 'rows' && copySelectionToClipboard()) {
-          event.preventDefault();
-          clearCells(selectedCoords());
-        }
-        return;
-      }
-
-      if (!hasInternalClipboard()) return;
-
+      if (String(window.getSelection() || '')) return;
       const snap = grid ? grid.sel.snapshot() : null;
-      if (snap && snap.mode === 'rows' && snap.rows.length) {
+      if (snap && snap.size >= 1 && snap.mode !== 'rows' && copySelectionToClipboard()) {
         event.preventDefault();
-        if (clipboard.kind !== 'row') { toast('剪贴板里是一条单元格内容，请选中单元格再粘贴', 'info'); return; }
-        const targets = pickedRowIds().map(id => state.rows.find(item => String(item.id) === String(id)));
-        pasteRowFromClipboard(targets);
-        return;
+        clearCells(selectedCoords());
       }
-
-      const cell = host.querySelector('.sh-cell.is-active');
-      if (!cell) return;
-      const field = state.fields.find(item => item.key === cell.dataset.key);
-      const row = state.rows.find(item => String(item.id) === String(cell.dataset.row));
-      if (!field || !row) return;
-      event.preventDefault();
-      pasteCellFromClipboard(field, row, cell);
     }, true);
-    // Ctrl+V：整块表格优先「导入」，单格内容才走「覆盖这一格」。
+    // Ctrl+V：先看内部剪贴板还算不算数，再按内容分派外部内容。
     //
-    // 以前这里第一件事就是找 .sh-cell.is-active，找不到直接 return ——
-    // 于是「新建的空表按 Ctrl+V 毫无反应」，而这恰好是导入最常用的入口。
-    // 现在按内容分派：
+    // 内部那份（能搬图片 / 选项 value）只在「系统剪贴板里还是我上次写进去的那份」
+    // 时接管；用户在别的应用复制过东西之后再回来粘，必须粘外部的，不能拿旧行顶替。
+    //
+    // 外部内容按结构分派：
     //   有结构（HTML 表格 / TSV）+ 有落点 + 放得下 → 原地铺开（Excel 语义）
     //   其余情况都要建列或追加行 → 弹预览确认列结构
     document.addEventListener('paste', event => {
@@ -5009,6 +5026,42 @@ export async function initSheetPage() {
       const typing = document.activeElement?.closest?.('input, textarea, select, [contenteditable="true"]');
       if (typing) return; // 正在输入 → 交给原生粘贴
       if (document.querySelector('.ft-cell-editing')) return;
+
+      // ——— 内部剪贴板优先，但只在「系统剪贴板里还是我上次写进去的那份」时 ———
+      //
+      // 内部那份能搬图片、选项 value 这类纯文本装不下的东西，所以只要它还是最新的，
+      // 就该它接管。判据是 clipboard.systemText：复制时我们往系统剪贴板写了一份
+      // 显示文本并留了原文；此刻 paste 里的文本跟它一模一样 ⇒ 中间没人在别处复制过。
+      // 不一致（用户在 Excel / 浏览器里复制了东西）⇒ 内部那份作废，走下面外部粘贴。
+      // systemText 为空 = 当初没写成功（没权限），此时按老规矩让内部接管，别把功能关掉。
+      const systemText = String(snapshot.text || '');
+      const internalWins = hasInternalClipboard()
+        && (!clipboard.systemText
+          || normalizeClipboardText(systemText) === normalizeClipboardText(clipboard.systemText));
+      if (internalWins) {
+        const snap = grid ? grid.sel.snapshot() : null;
+        if (snap && snap.mode === 'rows' && snap.rows.length) {
+          event.preventDefault();
+          if (clipboard.kind !== 'row') {
+            toast('剪贴板里是一条单元格内容，请选中单元格再粘贴', 'info');
+            return;
+          }
+          const targets = pickedRowIds().map(id => state.rows.find(item => String(item.id) === String(id)));
+          pasteRowFromClipboard(targets);
+          return;
+        }
+        const activeCell = host.querySelector('.sh-cell.is-active');
+        if (!activeCell) {
+          toast('先选一个目标单元格，再按 Ctrl+V 粘贴', 'info');
+          return;
+        }
+        const field = state.fields.find(item => item.key === activeCell.dataset.key);
+        const row = state.rows.find(item => String(item.id) === String(activeCell.dataset.row));
+        if (!field || !row) return;
+        event.preventDefault();
+        pasteCellFromClipboard(field, row, activeCell);
+        return;
+      }
 
       if (!tabular && !snapshot.files.length && !snapshot.text) return;
 

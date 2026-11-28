@@ -313,6 +313,15 @@ function setupDashboardChrome() {
 const RECENT_NOTE_LIMIT = 3;
 
 /**
+ * 「表库 → 表内」的正规入口，由 setupRecordsView() 装进来。
+ *
+ * 为什么要留这个引用：路由切到 nav-table 会 setMode('list') 把页面重置回表库，
+ * 所以「在表格页里跳另一张表」不能只靠 sheetPage.openSheetTab —— 那样表会被画进
+ * 隐藏的详情层，用户看到的是库列表。必须走 openDetail，它才负责切模式与标题。
+ */
+let openTableDetail = null;
+
+/**
  * 笔记的一行 meta：`MM-DD · 主分类`。
  *
  * updated_at 是 `YYYY-MM-DD HH:mm:ss`，substring(5, 10) 正好是 MM-DD。
@@ -616,8 +625,16 @@ function setupRouting() {
   // 人已经换了一张表，Esc 不该把他带回另一张表里的某条记录。
   window.__wrOpenSheet = async sheetId => {
     if (sheetId == null) return false;
-    window.__wrRouteTo?.('nav-table');
     try {
+      // 先回表格页：路由会把页面重置成「表库」，所以接下来必须走 openDetail
+      // 而不是 openSheetTab —— 后者只画表不切模式，表会落在隐藏的详情层里
+      // （2026-11-28 实测：在表格页点抽屉里的子表卡片，人被带回库列表）。
+      await window.__wrRouteTo?.('nav-table');
+      if (typeof openTableDetail === 'function') {
+        const opened = await openTableDetail(`table:${sheetId}`);
+        if (opened) return true;
+      }
+      // openDetail 没认领（表列表里还没这张）→ 退回直接开表，别静默失败
       await openSheetTab(sheetId);
       return true;
     } catch (error) {
@@ -758,7 +775,7 @@ function setupRecordsView() {
 
   const openDetail = async key => {
     const table = sheetList.find(item => `table:${item.id}` === String(key)) || null;
-    if (!table) return;
+    if (!table) return false;
     current = `table:${table.id}`;
     currentTable = table;
 
@@ -787,7 +804,12 @@ function setupRecordsView() {
     } catch (error) {
       logToFile('error', `[records-view] 打开表格失败: ${error?.stack || error}`);
     }
+    return true;
   };
+
+  // 给窗口级入口用（抽屉里的子表卡片、命令面板）：它们要「进到那张表里」，
+  // 而不只是「把表画出来」。见 openTableDetail 的声明处。
+  openTableDetail = openDetail;
 
   // ==========================================
   // 视图：表存数据，视图只存看法
