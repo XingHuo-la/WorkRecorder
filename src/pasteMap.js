@@ -217,9 +217,13 @@ export function normalizeClipboardText(text) {
  * @param {object[]} sourceOptions 源列现有选项
  * @param {*} value 源单元格值（单选是字符串，多选是数组）
  * @param {boolean} multiple 目标列是否多选
+ * @param {{createMissing?: boolean}} [options] createMissing=false：目标列没有同名选项就跳过，
+ *   不许拿值本身造新选项。来源是**纯文本**时必须传 false —— 否则粘一行记录过去，
+ *   目标多选列里会凭空多出一个「热态温差维度，数据跳变现象普遍」这样的选项。
  * @returns {{values:*[], created:object[], matched:number}|null} null = 一个都落不下
  */
-export function alignChoiceValues(targetOptions, sourceOptions, value, multiple) {
+export function alignChoiceValues(targetOptions, sourceOptions, value, multiple, options = {}) {
+  const createMissing = options.createMissing !== false;
   const list = Array.isArray(value)
     ? value
     : (value == null || value === '' ? [] : [value]);
@@ -253,6 +257,8 @@ export function alignChoiceValues(targetOptions, sourceOptions, value, multiple)
       matched += 1;
       continue;
     }
+    // 来源不是选项列：这段文字只是普通内容，不是「一个还没建好的选项」，跳过它
+    if (!createMissing) continue;
     const born = {
       value: label,
       label,

@@ -299,6 +299,24 @@ test('剪贴板比较：null / undefined 当空串', () => {
   assert.equal(normalizeClipboardText(undefined), '');
 });
 
+test('选项对齐：createMissing=false 时目标有同名选项照样对上', () => {
+  const out = alignChoiceValues([{ value: 'v-9', label: '处理中' }], srcOptions, '处理中-4sv39', false, { createMissing: false });
+  assert.equal(out.values, 'v-9');
+  assert.equal(out.created.length, 0);
+});
+
+test('选项对齐：createMissing=false 时对不上就返回 null（不拿文本造选项）', () => {
+  const out = alignChoiceValues([{ value: 'a', label: '月报' }], [], '热态温差维度，数据跳变现象普遍', false, { createMissing: false });
+  assert.equal(out, null);
+});
+
+test('选项对齐：createMissing=false 的多选只留对上的，其余静默跳过', () => {
+  const options = [{ value: 'a', label: '月报' }, { value: 'b', label: '年报' }];
+  const out = alignChoiceValues(options, [], ['月报', '没这个选项的一段话'], true, { createMissing: false });
+  assert.deepEqual(out.values, ['a']);
+  assert.equal(out.created.length, 0);
+});
+
 // ---------- 汇总 ----------
 let failed = 0;
 for (const item of results) {

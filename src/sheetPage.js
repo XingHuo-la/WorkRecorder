@@ -2380,11 +2380,17 @@ async function commitMappedChanges(changes, optionPlan, { skipped = [], label } 
 function crossValueFor(field, item, optionPlan) {
   if (field.type === 'select' || field.type === 'multi_select') {
     const sourceOptions = Array.isArray(item.fieldOptions) ? item.fieldOptions : [];
+    // 来源是**纯文本 / 日期 / 数字**时，值不是「一个还没建好的选项」，只是一段内容。
+    // 照着它新建选项 = 目标列里凭空多出「热态温差维度，数据跳变现象普遍」这种标签
+    //（2026-11-28 验收时真造出来过）。所以只认同名选项，比不上就跳过这一格。
+    // 来源本身是单选 / 多选时才允许把选项搬过去 —— 那才是「同一个选项在另一张表里还没有」。
+    const sourceIsChoice = item.fieldType === 'select' || item.fieldType === 'multi_select';
     const aligned = alignChoiceValues(
       fieldOptionsList(field),
       sourceOptions,
       item.value,
-      field.type === 'multi_select'
+      field.type === 'multi_select',
+      { createMissing: sourceIsChoice }
     );
     if (!aligned) return null;
     if (aligned.created.length) {
