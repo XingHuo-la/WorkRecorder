@@ -1544,6 +1544,20 @@ async function writeSetting(key, value) {
 }
 
 /**
+ * 列宽模型切换标记（2026-12-07）。列宽从「权重百分比」改成「固定像素」：
+ * 老表的 width 值是权重，直接当像素用会让列突然变窄一截，所以每张表第一次打开时
+ * 按当时的实际渲染宽度固化一次（见 sheetPage#lockColumnWidthsToPx），固化完记下这个标记。
+ * 标记只是「这张表已经换成像素了」，不含宽度数据本身 —— 删掉它等于允许重新固化一次。
+ */
+export async function isColumnWidthPx(sheetId) {
+  return (await readSetting(`col_width_px:${sheetId}`)) === '1';
+}
+
+export async function markColumnWidthPx(sheetId) {
+  await writeSetting(`col_width_px:${sheetId}`, '1');
+}
+
+/**
  * 某张表折叠了哪些行（id 数组）。
  * 返回 **null** 表示「没存过」——调用方据此走默认策略（只展开第 1 层），
  * 而不是把「用户展开了所有枝」和「从没动过」混成同一种空数组。

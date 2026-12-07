@@ -8,39 +8,66 @@ import { escapeHtml } from './htmlUtils.js';
 import { renderFieldIcon, renderCell } from './fieldTypes.js';
 import { shortDateText } from './dateValue.js';
 
-const INDEX_WIDTH = 52;
-const ADD_COL_WIDTH = 44;
-// 每列的最小可用宽度：列多到装不下时才允许横向滚动，而不是一上来就溢出。
-// 96px 是"十列硬塞进 1360"的极限，表头会被截成"业…""解…"；130px 才能让
-// 四字字段名完整显示，代价是横向滚动 —— 宁可滚动也不要读不懂的列。
-const MIN_COL_WIDTH = 130;
+export const INDEX_WIDTH = 52; // 行号栏，固定
+export const ADD_COL_WIDTH = 44; // ＋列的最小宽度：正好放一个 ＋ 按钮
+// 单个字段列的下限（与拖拽下限一致）。低于这个宽度连字段名都放不下，
+// 与其让用户拖成一条缝，不如挡住 —— Excel 也允许拖到 0，但那边有「双击自适应」兜底。
+export const MIN_COL_WIDTH = 64;
 
 export function visibleOf(fields) {
   return fields.filter(field => Number(field.visible) !== 0);
 }
 
+/** 一列的像素宽。存的就是像素，不再是「权重」。 */
 export function fieldWidth(field) {
-  return Number(field.width) || 160;
+  return Math.max(MIN_COL_WIDTH, Math.round(Number(field.width) || 160));
 }
 
-// 注意：这里返回的是「允许的最小宽度」，不是列宽之和。
-// 列宽本身改成百分比（见 buildColgroup），表格永远铺满容器、不横向溢出；
-// 只有当列多到每列不足 MIN_COL_WIDTH 时，才需要横向滚动。
+/**
+ * 表格的最小总宽 = 行号 + 各列 + ＋列最小位。
+ * 它不是列宽之和的近似，而是**硬下限**：列多到超过容器时由它触发横向滚动，
+ * 而不是把每列压扁到读不懂（2026-12-07 之前用的是 n×130 这个拍出来的经验值）。
+ */
 export function tableWidth(fields) {
-  return visibleOf(fields).length * MIN_COL_WIDTH + INDEX_WIDTH + ADD_COL_WIDTH;
+  return visibleOf(fields).reduce((sum, field) => sum + fieldWidth(field), 0) + INDEX_WIDTH + ADD_COL_WIDTH;
 }
 
+/**
+ * 列宽模型（2026-12-07 起，Excel / Airtable 语义）：
+ *   · 字段列 = 用户设定的固定像素，拖谁只动谁，其余列一动不动；
+ *   · ＋列不写宽度，表格 width:100% 时由它吃掉剩余空间 ——
+ *     列少时右侧的空白归它（最小 44px 的按钮位），列多到装不下时退回 44px 并横向滚动。
+ *
+ * 之前是「权重百分比」：所有列按比例分容器宽度，于是拖窄一列 = 其余列变宽，
+ * 列少的表永远铺满、用户设的宽度留不住。改回像素的代价是列多时要横向滚动，
+ * 这正是 Excel 的行为，比「十列挤进一屏、每列 96px」可读得多。
+ */
 export function buildColgroup(fields) {
   const visible = visibleOf(fields);
-  // field.width 从「像素」变成「权重」：渲染时归一化成百分比。
-  // 好处是无论窗口多宽、有多少列，表格都正好等于容器宽度；
-  // 用户拖过的相对宽度仍然保留（权重比例不变）。
-  const total = visible.reduce((sum, field) => sum + fieldWidth(field), 0) || 1;
-  const cols = visible.map(field => {
-    const pct = (fieldWidth(field) / total) * 100;
-    return `<col style="width:${pct.toFixed(4)}%" />`;
-  });
-  return `<colgroup><col style="width:${INDEX_WIDTH}px" />${cols.join('')}<col style="width:${ADD_COL_WIDTH}px" /></colgroup>`;
+  const cols = visible.map(field => `<col style="width:${fieldWidth(field)}px" />`);
+  return `<colgroup><col style="width:${INDEX_WIDTH}px" />${cols.join('')}<col class="sh-col-add" /></colgroup>`;
+}
+
+/**
+ * 「权重 → 像素」的折算（列宽模型切换用，纯函数）。
+ *
+ * 老数据的 width 是权重，渲染时按 `w / Σw × 可用宽` 分配；切到像素后必须按
+ * **此刻用户看到的实际宽度**写回，否则打开表列宽会突然跳一下。
+ *
+ * 两处细节：
+ *   · 逐列四舍五入会攒出几像素误差，Σpx 只要比容器多 1px 就会冒一条假横向滚动条 ——
+ *     差额全部记到最后那列（它天生就是「填满」的那一列）；
+ *   · 可用宽小到每列不足 MIN_COL_WIDTH 时（窗口很窄），结果会溢出，由 min-width 兜回滚动。
+ */
+export function lockWidthsToPx(widths, usable) {
+  const weights = widths.map(width => Math.max(MIN_COL_WIDTH, Math.round(Number(width) || 160)));
+  const total = weights.reduce((sum, weight) => sum + weight, 0) || 1;
+  const list = weights.map(weight => Math.max(MIN_COL_WIDTH, Math.round((weight / total) * usable)));
+  if (list.length) {
+    const sum = list.reduce((acc, px) => acc + px, 0);
+    list[list.length - 1] = Math.max(MIN_COL_WIDTH, list[list.length - 1] + (Math.round(usable) - sum));
+  }
+  return list;
 }
 
 // 表头：文字在左、类型图标在右。

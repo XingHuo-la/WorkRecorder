@@ -3983,3 +3983,48 @@ body[data-skin="v4"] .sh-move-item.is-hide,
 body[data-skin="v4"] .sh-move-empty.is-hide {
   display: none !important;
 }
+
+/* ==========================================
+   列宽模型（2026-12-07）：字段列固定像素，＋列弹性补位
+   ------------------------------------------
+   · 字段列 = 用户拖出来的像素宽，拖谁只动谁；
+   · ＋列不写宽度，表格 width:100% 时由它吃掉剩余空间 —— 列少时那片空白就是它的，
+     最小 44px（正好一个 ＋ 按钮），列多到装不下时退回 44px 并横向滚动；
+   · 空白区照常画行分隔线（.sh-td 的 border-bottom），读起来是「表格继续」而不是「没铺满」。
+   ========================================== */
+body[data-skin="v4"] .sh-table thead th.sh-th-add,
+body[data-skin="v4"] .sh-table tbody td.sh-td-add {
+  padding: 0 !important;
+}
+
+/* ＋按钮只占 44px：拉伸后那一大片空白不该整块变成「添加字段」热区 ——
+   Airtable / 飞书多维表格里 ＋ 也是紧贴最后一列的窄按钮，右边空白点了没反应。 */
+body[data-skin="v4"] .sh-table .sh-th-add-btn {
+  width: 44px !important;
+  text-align: center !important;
+}
+
+/* ＋列右缘不画竖线（外框已有），但左边与最后一列的边界要留着，否则空白区看着是浮的 */
+body[data-skin="v4"] .sh-table thead th.sh-th-add {
+  border-right: 0 !important;
+}
+
+/* 拖动列宽时跟着光标的宽度提示（Excel 拖列宽会浮出「宽度: 8.43 (64 像素)」） */
+.sh-colw-tip {
+  position: fixed;
+  z-index: 12000;
+  pointer-events: none;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--v4-surface, rgba(31, 35, 40, .96));
+  color: var(--v4-text, #fff);
+  border: 1px solid var(--v4-line-2, rgba(255, 255, 255, .14));
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .22);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity .1s ease;
+}
+
+.sh-colw-tip.is-on { opacity: 1; }

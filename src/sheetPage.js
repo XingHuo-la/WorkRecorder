@@ -40,7 +40,7 @@ import {
   openPasteCapture,
   isCapturing,
 } from './clipboardImport.js';
-import { buildColgroup, buildHead, buildRow, tableWidth, autoFitWidth, fieldWidth, visibleOf, cellFormat, fieldFormat, isHexColor } from './sheetTable.js';
+import { buildColgroup, buildHead, buildRow, tableWidth, autoFitWidth, fieldWidth, visibleOf, cellFormat, fieldFormat, isHexColor, lockWidthsToPx, INDEX_WIDTH, ADD_COL_WIDTH, MIN_COL_WIDTH } from './sheetTable.js';
 import { openDatePicker } from './datePicker.js';
 import {
   openColumnMenu,
@@ -101,6 +101,9 @@ import {
   listRecordBriefs,
   getSheetCollapsed,
   setSheetCollapsed,
+  // 列宽模型（权重 → 像素）的切换标记，按表存
+  isColumnWidthPx,
+  markColumnWidthPx,
   setRowParent,
 } from './sheetStore.js';
 import { relationConfig, normalizeRelationIds, relationText } from './relationField.js';
@@ -135,6 +138,9 @@ const state = {
   // 查不到（含已删）由 listRecordBriefs 补成 deleted:true，渲染层不必再判空。
   relationTitles: new Map(),
   fieldIndex: new Map(), // sheetId → [{label, type}]，库视图卡片上展示字段摘要
+  // 这张表的列宽是否已经固化成像素（列宽模型切换用）。false = 老数据还是权重，
+  // 首次渲染时按当前实际宽度写回一次（见 lockColumnWidthsToPx）。
+  widthPxLocked: false,
 };
 
 // ==========================================
@@ -755,6 +761,9 @@ function renderSheet({ resetScroll = false } = {}) {
     <div class="sh-status"><span data-status-text>${shown === total ? `共 ${total} 条记录` : `筛选出 ${shown} / ${total} 条`}</span></div>
   </div>`;
 
+  // 列宽还是权重（这张表第一次在像素模型下打开）：趁 tbody 还没画，按当前实际宽度
+  // 固化一次。放在画行之前是为了不闪 —— 表头和新列宽在同一帧里定下来。
+  if (!state.widthPxLocked) lockColumnWidthsToPx();
   renderBodyRows(true);
   if (prevScroll) restoreScroll(prevScroll);
   bindScroll();
@@ -1027,6 +1036,15 @@ async function openSheet(sheetId, options = {}) {
   resetPresetQuick();
   state.fields = await readTableFields(sheet);
   state.rows = await readTableRows(sheet);
+  // 列宽模型：老表是权重，得在首次渲染时固化一次（见 lockColumnWidthsToPx）。
+  // 标记读失败就当成「没固化过」：重固化一次无害（按当前宽度再写一遍），
+  // 反过来把没固化的表当已固化，列会一直是按像素解释的权重，宽度就乱了。
+  state.widthPxLocked = false;
+  try {
+    state.widthPxLocked = await isColumnWidthPx(sheet.id);
+  } catch (error) {
+    console.warn('[sheetPage] 读列宽标记失败', error);
+  }
   state.rowsToken += 1;
   // 折叠偏好按表存（settings），换表必须换一份：A 表折叠的行 id
   // 落到 B 表上会随机藏掉几行，看起来像数据丢了。
@@ -4027,7 +4045,7 @@ function updateBulkBar() {
       <span class="sh-bulk-count">已选 ${fields.length} 列</span>
       <span class="sh-bulk-sep"></span>
       <span class="sh-bulk-label">列宽</span>
-      <input type="number" class="sh-bulk-input" data-bulk-width min="72" max="640" step="4" value="${fieldWidth(fields[0])}" />
+      <input type="number" class="sh-bulk-input" data-bulk-width min="64" max="1600" step="4" value="${fieldWidth(fields[0])}" />
       <span class="sh-bulk-label">px</span>
       <button type="button" class="sh-bulk-btn" data-bulk="width">应用</button>
       <button type="button" class="sh-bulk-btn" data-bulk="hide">隐藏</button>
@@ -4128,7 +4146,7 @@ async function bulkApplyToFields(action, widthValue) {
   try {
     for (const field of fields) {
       if (action === 'width') {
-        const width = Math.max(72, Math.min(640, Number(widthValue) || 160));
+        const width = Math.max(64, Math.min(1600, Number(widthValue) || 160));
         await patchField(field.id, { width });
         field.width = width;
       }
@@ -4447,10 +4465,17 @@ function mountGestures(rootEl) {
 }
 
 // ==========================================
-// 列宽：拖拽调整 / 双击自适应
+// 列宽：固定像素 + ＋列补位（Excel / Airtable 语义，2026-12-07）
 // ==========================================
 
 let resizeState = null;
+// 拖动时跟着光标的那块「240 px」小牌。不放 DOM 里常驻：只在拖动期间存在，
+// 松手就藏起来（节点留着复用，避免每次拖动都建删）。
+let widthTip = null;
+// 上下限：64 是字段名还能读的下限；上限给到 1600（Excel 列宽上限约 1800px），
+// 够宽就行 —— 卡在 640 会让「单列表格本来就占满整屏」这种情况一拖就跳。
+const COL_MIN_DRAG = MIN_COL_WIDTH;
+const COL_MAX_DRAG = 1600;
 
 function colElements() {
   const table = host?.querySelector('.sh-table');
@@ -4458,21 +4483,119 @@ function colElements() {
   return { table, cols: [...table.querySelectorAll('col')] };
 }
 
+function clampColumnWidth(width) {
+  return Math.max(COL_MIN_DRAG, Math.min(COL_MAX_DRAG, Math.round(Number(width) || 160)));
+}
+
+// 吸附到 8 的倍数（±6px 内）：治「差两像素对不齐」。
+// 只吸附不硬凑 —— 离整数档太远就保持用户拖到的值，别跟手较劲。
+function snapColumnWidth(width) {
+  const near = Math.round(width / 8) * 8;
+  return Math.abs(near - width) <= 6 ? near : width;
+}
+
+function showWidthTip(px, clientX, clientY) {
+  if (!widthTip) {
+    widthTip = document.createElement('div');
+    widthTip.className = 'sh-colw-tip';
+    widthTip.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(widthTip);
+  }
+  widthTip.textContent = `${px} px`;
+  widthTip.style.left = `${Math.round(clientX + 14)}px`;
+  widthTip.style.top = `${Math.round(clientY + 14)}px`;
+  widthTip.classList.add('is-on');
+}
+
+function hideWidthTip() {
+  widthTip?.classList.remove('is-on');
+}
+
+/**
+ * 只改被拖的那一列。
+ *
+ * 列宽是固定像素：拖一列的右缘就是这一列自己的事，其余列一动不动。
+ * 少出来 / 多出来的空间由 ＋ 列吸收（它没有写宽度，只受 min-width 兜底），
+ * 所以这里不用像旧版那样整组重算百分比。
+ *
+ * 唯一要联动的是表格的 min-width：列多到装不下时必须横向滚动，
+ * 而不是把已经定好的列再压扁。
+ */
 function applyColumnWidth(field, width) {
   const visible = visibleOf(state.fields);
   const index = visible.findIndex(item => item.key === field.key);
-  const { cols } = colElements();
+  const { table, cols } = colElements();
   if (index < 0 || !cols.length) return;
+  const px = clampColumnWidth(width);
+  const col = cols[index + 1];
+  if (col) col.style.width = `${px}px`;
+  field.width = px;
+  if (table) table.style.minWidth = `${tableWidth(state.fields)}px`;
+}
 
-  // 列宽是百分比（权重），拖一列等于改权重，其余列按比例让出空间。
-  // 只写被拖的那一列会和其他列的总和打架，所以整组重算一次。
-  const next = visible.map(item => (item.key === field.key ? width : fieldWidth(item)));
-  const total = next.reduce((sum, item) => sum + item, 0) || 1;
-  next.forEach((item, i) => {
+/**
+ * 「权重 → 像素」的一次性固化。
+ *
+ * 老数据的 width 是权重（按比例分容器宽度），直接当像素用会让列突然变窄一截。
+ * 这里按**此刻的实际渲染宽度**折算成像素写回，用户看不出任何变化；
+ * 之后拖拽才真正生效（拖出来的空隙落到 ＋ 列）。
+ *
+ * 之所以能算，是因为百分比列宽恰好等价于 `weight / Σweight × (表宽 − 行号 − ＋列)`，
+ * 而此刻表宽就是「容器宽或旧 min-width 中较大的那个」。
+ */
+function lockColumnWidthsToPx() {
+  const sheet = state.sheet;
+  const visible = visibleOf(state.fields);
+  const { table, cols } = colElements();
+  const scroller = host?.querySelector('[data-scroll]');
+  if (!sheet || !visible.length || !table || !cols.length || !scroller) return;
+  const usable = table.getBoundingClientRect().width - INDEX_WIDTH - ADD_COL_WIDTH;
+  if (!(usable > 0)) return;
+  const locked = visible.map(field => ({ field, before: Number(field.width) || 160 }));
+  const pxList = lockWidthsToPx(locked.map(item => item.before), usable);
+  locked.forEach((item, i) => {
+    item.px = pxList[i];
+    item.field.width = item.px;
     const col = cols[i + 1];
-    if (col) col.style.width = `${((item / total) * 100).toFixed(4)}%`;
+    if (col) col.style.width = `${item.px}px`;
   });
-  field.width = width;
+  table.style.minWidth = `${tableWidth(state.fields)}px`;
+  state.widthPxLocked = true;
+  void persistLockedWidths(sheet, locked.filter(item => item.before !== item.px));
+}
+
+// 固化后的落库：只写真正变了的列，写完打标记。
+// 失败不标记 → 下次打开再固化一次（幂等，不会越写越歪）。
+async function persistLockedWidths(sheet, changed) {
+  try {
+    for (const item of changed) {
+      await patchTableField(sheet, item.field.id, { width: item.px });
+    }
+    await markColumnWidthPx(sheet.id);
+  } catch (error) {
+    console.warn('[sheetPage] 列宽固化没落库，下次打开再试', error);
+  }
+}
+
+/** 双击 ＋ 列空白处 = 让最后一列吃掉剩余宽度（Excel「自动调整窗口」的等价物）。 */
+async function fillLastColumn() {
+  const visible = visibleOf(state.fields);
+  const last = visible[visible.length - 1];
+  if (!last) return;
+  const scroller = host?.querySelector('[data-scroll]');
+  const slack = (scroller?.clientWidth || 0) - tableWidth(state.fields);
+  if (slack <= 0) {
+    toast('表格已经铺满了', 'info');
+    return;
+  }
+  const width = clampColumnWidth(fieldWidth(last) + slack);
+  applyColumnWidth(last, width);
+  toast(`「${last.label}」已填满剩余宽度`);
+  try {
+    await patchField(last.id, { width });
+  } catch (error) {
+    toast(`列宽没存住：${error?.message || error}`, 'danger');
+  }
 }
 
 function onHostPointerDown(event) {
@@ -4533,25 +4656,19 @@ function onHostPointerDown(event) {
   const { cols } = colElements();
   const col = cols[index + 1];
   const startWidth = fieldWidth(field);
-  // 权重/像素的换算比：拖动 1px 要换算成多少权重，否则列被压缩后拖不动。
-  const scroller = host?.querySelector('[data-scroll]');
-  const avail = (scroller?.clientWidth || 0) - 96;
-  const totalWeight = visible.reduce((sum, item) => sum + fieldWidth(item), 0);
-  const scale = avail > 0 ? totalWeight / avail : 1;
-
-  resizeState = { field, col, startX: event.clientX, startWidth, width: startWidth, scale };
+  resizeState = { field, col, startX: event.clientX, startWidth, width: startWidth };
   handle.classList.add('is-active');
   document.body.classList.add('sh-col-resizing');
+  showWidthTip(startWidth, event.clientX, event.clientY);
   document.addEventListener('pointermove', onResizeMove);
   document.addEventListener('pointerup', onResizeEnd, { once: true });
 }
 
 function onResizeMove(event) {
   if (!resizeState) return;
-  const scale = resizeState.scale || 1;
-  const raw = resizeState.startWidth + (event.clientX - resizeState.startX) * scale;
-  // 上下限也按权重换算：视觉上收紧在 64~640px
-  const next = Math.max(Math.round(64 * scale), Math.min(Math.round(640 * scale), Math.round(raw)));
+  // 1px 就是 1px：列宽已经是像素，不再有权重换算，拖动才跟手
+  const next = clampColumnWidth(snapColumnWidth(resizeState.startWidth + (event.clientX - resizeState.startX)));
+  showWidthTip(next, event.clientX, event.clientY);
   if (next === resizeState.width) return;
   resizeState.width = next;
   applyColumnWidth(resizeState.field, next);
@@ -4560,6 +4677,7 @@ function onResizeMove(event) {
 async function onResizeEnd() {
   document.removeEventListener('pointermove', onResizeMove);
   document.body.classList.remove('sh-col-resizing');
+  hideWidthTip();
   host?.querySelectorAll('.sh-col-resizer.is-active').forEach(el => el.classList.remove('is-active'));
   const state2 = resizeState;
   resizeState = null;
@@ -4580,6 +4698,13 @@ async function autoFitColumn(field) {
 }
 
 function onHostDblClick(event) {
+  // 双击 ＋ 列的空白处 = 让最后一列吃掉剩余宽度（Excel「自动调整窗口」的等价物）。
+  // 这是唯一一个「把空白收回去」的出口 —— 否则列宽固定之后，那片空白只能靠拖。
+  if (event.target.closest('.sh-th-add, .sh-td-add') && !event.target.closest('.sh-th-add-btn')) {
+    event.preventDefault();
+    fillLastColumn();
+    return;
+  }
   const handle = event.target.closest('.sh-col-resizer');
   if (handle) {
     const field = state.fields.find(item => item.key === handle.dataset.resize);
