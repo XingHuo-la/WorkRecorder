@@ -4028,3 +4028,91 @@ body[data-skin="v4"] .sh-table thead th.sh-th-add {
 }
 
 .sh-colw-tip.is-on { opacity: 1; }
+
+/* ==========================================
+   侧栏收起 / 展开（2026-12-07）
+   ------------------------------------------
+   v4 把侧栏宽度写成 flex-basis + width + max-width 三处（只改一处动不了），
+   收起态必须三处一起改。主内容是 flex 兄弟，宽度一变自己就回流，不需要 JS 重排。
+   ========================================== */
+body[data-skin="v4"] #workspace-view .sidebar {
+  transition: flex-basis .16s ease, width .16s ease, max-width .16s ease, padding .16s ease !important;
+}
+
+body[data-skin="v4"] #workspace-view .sidebar.is-collapsed {
+  flex: 0 0 64px !important;
+  width: 64px !important;
+  max-width: 64px !important;
+  padding: 20px 8px 14px !important;
+}
+
+/* 收起后文字全收掉，只留图标；解释信息交给 title（悬停时才需要） */
+body[data-skin="v4"] #workspace-view .sidebar.is-collapsed .sidebar-brand-text,
+body[data-skin="v4"] #workspace-view .sidebar.is-collapsed .sidebar-brand-mark,
+body[data-skin="v4"] #workspace-view .sidebar.is-collapsed .nav-item > span:not(.nav-item-icon),
+body[data-skin="v4"] #workspace-view .sidebar.is-collapsed .sidebar-cmdk-label,
+body[data-skin="v4"] #workspace-view .sidebar.is-collapsed .sidebar-cmdk-kbd {
+  display: none !important;
+}
+
+body[data-skin="v4"] #workspace-view .sidebar.is-collapsed .sidebar-brand {
+  padding: 0 !important;
+  justify-content: center !important;
+  /* 38px 是「标志 + 标题」那一行的高度余量；收起后只剩一个 24px 的开关，
+     原样留着就是顶上 20px 空 + 一行空 + 38px 空，看着像塌了一块 */
+  margin-bottom: 20px !important;
+}
+body[data-skin="v4"] #workspace-view .sidebar.is-collapsed .nav-item,
+body[data-skin="v4"] #workspace-view .sidebar.is-collapsed .sidebar-cmdk {
+  width: 48px !important;
+  padding: 0 !important;
+  justify-content: center !important;
+  gap: 0 !important;
+}
+
+/* 开关：展开时在 brand 行右端；收起后独占一行居中（那时 W 标也收掉了） */
+body[data-skin="v4"] #workspace-view .sidebar-toggle {
+  margin-left: auto !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 24px !important;
+  min-width: 24px !important;
+  height: 24px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 6px !important;
+  background: transparent !important;
+  /* text-3（44% 透明）在浅底上几乎看不见，而这是「收起」唯一的入口 ——
+     它得先能被看见，才谈得上好点。悬停再提亮。 */
+  color: var(--v4-text-2) !important;
+  cursor: pointer !important;
+}
+body[data-skin="v4"] #workspace-view .sidebar-toggle:hover {
+  background: var(--v4-surface) !important;
+  color: var(--v4-text) !important;
+}
+body[data-skin="v4"] #workspace-view .sidebar-toggle .wr-icon {
+  width: 16px !important;
+  height: 16px !important;
+  /* 展开时箭头朝左（收起），收起后朝右（展开） */
+  transform: rotate(180deg) !important;
+}
+body[data-skin="v4"] #workspace-view .sidebar.is-collapsed .sidebar-toggle {
+  margin: 0 auto !important;
+}
+body[data-skin="v4"] #workspace-view .sidebar.is-collapsed .sidebar-toggle .wr-icon {
+  transform: none !important;
+}
+
+/* 表库列表的备注行：一行截断，不换行（换行就又是「密密麻麻」了） */
+body[data-skin="v4"] .lib-note {
+  display: block !important;
+  max-width: 100% !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  /* 这行现在是列表里唯一的信息量（字段数/条数都去掉了），
+     44% 透明的 .lib-meta 默认色读起来太虚，提到 66%。 */
+  color: var(--v4-text-2) !important;
+}

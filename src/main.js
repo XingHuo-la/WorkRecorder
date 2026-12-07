@@ -527,6 +527,41 @@ function confirmAction({ title = '确认操作', message = '', btnText = '确认
   });
 }
 
+// ------------------------------------------
+// 侧栏收起 / 展开
+//
+// 只改一列宽度：主内容是 flex 兄弟，自己就回流了，不需要动任何布局代码。
+// 宽度规则写在 v5 样式层的 `.sidebar.is-collapsed`，这里只管开关 + 记忆。
+// 状态存 settings（跟库走），不用 localStorage —— 换台机器、重装、备份恢复都还在。
+// ------------------------------------------
+const SIDEBAR_KEY = 'ui.sidebar_collapsed';
+
+function setupSidebarCollapse() {
+  const sidebar = document.querySelector('#workspace-view .sidebar');
+  const toggle = document.getElementById('sidebar-toggle');
+  if (!sidebar || !toggle) return;
+
+  const apply = (collapsed, options = {}) => {
+    sidebar.classList.toggle('is-collapsed', Boolean(collapsed));
+    const expanded = !collapsed;
+    toggle.setAttribute('aria-expanded', String(expanded));
+    toggle.setAttribute('aria-label', expanded ? '收起侧栏' : '展开侧栏');
+    toggle.title = expanded ? '收起侧栏' : '展开侧栏';
+    if (options.persist) {
+      dbExecuteStrict('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', [SIDEBAR_KEY, collapsed ? '1' : '0'])
+        .catch(error => logToFile('error', `侧栏状态没存住: ${error?.stack || error}`));
+    }
+  };
+
+  toggle.addEventListener('click', () => apply(!sidebar.classList.contains('is-collapsed'), { persist: true }));
+
+  // 启动恢复：读失败一律当「展开」。反过来（没存过当收起）会让人在一个只剩图标的
+  // 侧栏里找不着北 —— 默认状态必须是看得懂的那个。
+  dbQueryStrict('SELECT value FROM settings WHERE key = ?', [SIDEBAR_KEY])
+    .then(rows => apply(String(rows?.[0]?.value ?? '') === '1'))
+    .catch(() => {});
+}
+
 function setupRouting() {
   const landingView = document.getElementById('landing-view'); const workspaceView = document.getElementById('workspace-view');
   if (!landingView || !workspaceView) return;
@@ -534,6 +569,7 @@ function setupRouting() {
   // 启动即进工作台：landing 只是历史遗留，不再作为入口。
   landingView.style.display = 'none';
   workspaceView.style.display = 'flex';
+  setupSidebarCollapse();
   document.getElementById('enter-btn')?.addEventListener('click', () => { landingView.style.display = 'none'; workspaceView.style.display = 'flex'; });
 
   // 路由表（v4）：主导航只留 表格 / 白板 / 笔记。
@@ -746,17 +782,19 @@ function setupRecordsView() {
       // 默认表才是「这类表」的身份：可以没有预置表，但一定有一张默认表。
       const isDefault = String(item.id) === String(defaultTableId);
       const key = `table:${item.id}`;
-      const fieldCount = Number(item.field_count ?? item.fieldCount ?? 0);
-      const rowCount = Number(item.row_count ?? item.rowCount ?? 0);
-      const viewCount = Number(item.view_count ?? item.viewCount ?? 0);
+      // 列表只留两行：表名（+ 预置/默认标记）和备注。
+      // 以前下面是「N 字段 · M 条记录 · N 个视图」+ 摊开的字段清单，
+      // 一屏七八张表全是同色小字，读不出任何区别 —— 那些数字进表就看得到，
+      // 列表要回答的是「哪张表是哪张」，所以只留人自己写的那句备注。
+      const note = String(item.note || '').trim();
       return `
       <div class="lib-row${preset ? ' is-preset' : ''}" role="listitem" tabindex="0" data-key="${escapeHtml(key)}">
         <span class="lib-icon">${icon('ic-table')}</span>
         <span class="lib-main">
           <span class="lib-name">${escapeHtml(item.name)}${preset ? '<i class="lib-badge">预置</i>' : ''}${isDefault ? '<i class="lib-badge is-default">默认</i>' : ''}</span>
-          <span class="lib-meta">${fieldCount} 字段 · ${rowCount} 条记录${viewCount > 1 ? ` · ${viewCount} 个视图` : ''}</span>
+          ${note ? `<span class="lib-meta lib-note">${escapeHtml(note)}</span>` : ''}
         </span>
-        <button type="button" class="lib-more" data-more="${escapeHtml(key)}" aria-label="重命名或删除" title="重命名 / 删除">${icon('ic-dots')}</button>
+        <button type="button" class="lib-more" data-more="${escapeHtml(key)}" aria-label="重命名、备注或删除" title="重命名 / 备注 / 删除">${icon('ic-dots')}</button>
         <span class="lib-chevron">${icon('ic-chevron-right')}</span>
       </div>`;
     });

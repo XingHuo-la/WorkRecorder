@@ -104,6 +104,10 @@ import {
   // 列宽模型（权重 → 像素）的切换标记，按表存
   isColumnWidthPx,
   markColumnWidthPx,
+  // 表备注（表库里表名下面那一行）：存 settings，不加列
+  listSheetNotes,
+  getSheetNote,
+  setSheetNote,
   setRowParent,
 } from './sheetStore.js';
 import { relationConfig, normalizeRelationIds, relationText } from './relationField.js';
@@ -141,6 +145,9 @@ const state = {
   // 这张表的列宽是否已经固化成像素（列宽模型切换用）。false = 老数据还是权重，
   // 首次渲染时按当前实际宽度写回一次（见 lockColumnWidthsToPx）。
   widthPxLocked: false,
+  // 表备注：sheetId → 一句话。表库列表只显示「表名 + 备注」两行，
+  // 没有备注就只显示表名（不再摊开字段清单和计数）。
+  sheetNotes: new Map(),
 };
 
 // ==========================================
@@ -875,6 +882,8 @@ async function refreshSheets() {
     toast(`读取表格列表失败：${error?.message || error}`, 'danger');
   }
   try { state.fieldIndex = await listAllFields(); } catch (error) { state.fieldIndex = new Map(); }
+  // 备注是列表上的一行字，读失败不该让列表报错 —— 退化成「只有表名」。
+  try { state.sheetNotes = await listSheetNotes(); } catch (error) { state.sheetNotes = new Map(); }
   notifySheetList();
 }
 
@@ -907,6 +916,8 @@ export function getSheetList() {
     fieldCount: Number(item.field_count) || 0,
     rowCount: Number(item.row_count) || 0,
     viewCount: Number(item.view_count) || 0,
+    // 列表上显示的那行字：有备注写备注，没有就什么都不写（见 main.js renderLibrary）
+    note: state.sheetNotes.get(String(item.id)) || '',
   }));
 }
 
@@ -3519,6 +3530,45 @@ function openNewSheetModal(preset = null) {
   }, { btnText: '创建表格' });
 }
 
+/**
+ * 表备注：表库列表上表名下面那一行字。
+ *
+ * 刻意不做「表内页头也能编辑」：备注的读者是「还没进表的人」，
+ * 编辑入口跟着列表的 ⋯ 走就够了，多一个入口只多一处要同步的地方。
+ */
+function editSheetNote(target) {
+  if (!target) return;
+  void (async () => {
+    let current = '';
+    try { current = await getSheetNote(target.id); } catch (error) { current = ''; }
+    window.showModal?.('表备注', `
+      <div class="sh-modal">
+        <label class="sh-label">备注（显示在表名下面，留空则只显示表名）</label>
+        <input type="text" class="sh-input" data-note maxlength="120" value="${escapeHtml(current)}"
+               placeholder="例如：客户三个批次，等对方给参数" />
+      </div>`, modalBody => {
+      const input = modalBody.querySelector('[data-note]');
+      input?.focus();
+      input?.select();
+    }, async modalBody => {
+      const note = modalBody.querySelector('[data-note]')?.value ?? '';
+      try {
+        await setSheetNote(target.id, note);
+      } catch (error) {
+        toast(`备注没存住：${error?.message || error}`, 'danger');
+        return false;
+      }
+      const trimmed = String(note).trim();
+      if (trimmed) state.sheetNotes.set(String(target.id), trimmed);
+      else state.sheetNotes.delete(String(target.id));
+      // 宿主（main.js）负责画表库列表，改完备注要让它重画一次
+      notifySheetList();
+      toast(trimmed ? '备注已更新' : '备注已清空');
+      return true;
+    }, { btnText: '保存' });
+  })();
+}
+
 function renameSheet(target = state.sheet) {
   if (!target) return;
   window.showModal?.('重命名表格', `
@@ -3558,12 +3608,17 @@ function openSheetMenu(anchorEl, target = null) {
   // 菜单因此晚一帧出现 —— 比点开一眼看不见当前状态要好。
   void (async () => {
     let defaultId = null;
+    let note = '';
     try { defaultId = await getDefaultTableId(); } catch (error) { defaultId = null; }
+    try { note = await getSheetNote(sheet.id); } catch (error) { note = ''; }
     const isDefault = String(defaultId) === String(sheet.id);
 
     const el = openPopoverSimple(anchorEl, `
       <button type="button" class="sh-menu-item" data-sheet-act="rename">
         <svg class="wr-icon" aria-hidden="true"><use href="#ic-pencil"/></svg>重命名表格
+      </button>
+      <button type="button" class="sh-menu-item" data-sheet-act="note">
+        <svg class="wr-icon" aria-hidden="true"><use href="#ic-type-text"/></svg>${note ? '改备注…' : '加备注…'}
       </button>
       ${isDefault
         ? '<div class="sh-menu-note">默认表：快速记录都写进这张表</div>'
@@ -3587,6 +3642,7 @@ function openSheetMenu(anchorEl, target = null) {
       if (!action) return;
       closeAllPanels();
       if (action === 'rename') renameSheet(sheet);
+      if (action === 'note') editSheetNote(sheet);
       if (action === 'default') {
         // 没有文本列的表当默认表等于「随手记没地方写」：让它当场说清楚，
         // 而不是等用户记完一笔才发现什么都没落下。

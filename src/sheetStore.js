@@ -1558,6 +1558,37 @@ export async function markColumnWidthPx(sheetId) {
 }
 
 /**
+ * 表备注（表库列表上那一行小字）。
+ *
+ * 不给 sheet 加列：它只是一句给人看的话，加一列要动迁移、动 listTables、动备份兼容，
+ * 收益不成比例。存 settings 的 `sheet_note:<id>`，一条字符串，随库备份一起走。
+ */
+export async function listSheetNotes() {
+  const rows = await db().dbQuery("SELECT key, value FROM settings WHERE key LIKE 'sheet_note:%'");
+  const map = new Map();
+  (Array.isArray(rows) ? rows : []).forEach(row => {
+    const id = String(row?.key || '').slice('sheet_note:'.length);
+    const note = String(row?.value || '').trim();
+    if (id && note) map.set(id, note);
+  });
+  return map;
+}
+
+export async function getSheetNote(sheetId) {
+  return readSetting(`sheet_note:${sheetId}`);
+}
+
+/** 空字符串 = 删掉备注（列表上就只剩表名，不留空行）。 */
+export async function setSheetNote(sheetId, note) {
+  const text = String(note ?? '').trim().slice(0, 120);
+  if (!text) {
+    await db().dbExecute('DELETE FROM settings WHERE key = ?', [`sheet_note:${sheetId}`]);
+    return;
+  }
+  await writeSetting(`sheet_note:${sheetId}`, text);
+}
+
+/**
  * 某张表折叠了哪些行（id 数组）。
  * 返回 **null** 表示「没存过」——调用方据此走默认策略（只展开第 1 层），
  * 而不是把「用户展开了所有枝」和「从没动过」混成同一种空数组。

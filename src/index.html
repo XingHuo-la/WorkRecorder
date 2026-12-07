@@ -113,9 +113,15 @@
       <div class="sidebar">
         <div class="sidebar-brand">
           <div class="sidebar-brand-mark">W</div>
-          <div>
+          <div class="sidebar-brand-text">
             <h2>WorkRecorder</h2>
           </div>
+          <!-- 收起 / 展开：收起后这一列只剩图标（宽 64px），主内容自动回流。
+               状态存 settings.ui.sidebar_collapsed —— 跟库走（换机器、重装、恢复备份都还在），
+               不用 localStorage：那玩意不进备份，重装一次偏好就没了。 -->
+          <button type="button" id="sidebar-toggle" class="sidebar-toggle" aria-expanded="true" aria-label="收起侧栏" title="收起侧栏">
+            <svg class="wr-icon" aria-hidden="true"><use href="#ic-chevron-right"/></svg>
+          </button>
         </div>
         
         <div class="nav-menu">
@@ -123,9 +129,9 @@
                「今天」降级为表内的筛选 chip（见 #base-table-tools），不再占一个页面；
                「记录」时间轴与表格同源，已下线，行内改 + 抽屉取代只读时间轴。
                表格页是两层：先看表库（#table-library），点进去才是表（#table-detail）。 -->
-          <button id="nav-table" class="nav-item active" aria-current="page"><span class="nav-item-icon"><svg class="wr-icon" aria-hidden="true"><use href="#ic-table"/></svg></span><span>表格</span></button>
-          <button id="nav-board" class="nav-item"><span class="nav-item-icon"><svg class="wr-icon" aria-hidden="true"><use href="#ic-board"/></svg></span><span>白板</span></button>
-          <button id="nav-notes" class="nav-item"><span class="nav-item-icon"><svg class="wr-icon" aria-hidden="true"><use href="#ic-notebook"/></svg></span><span>笔记</span></button>
+          <button id="nav-table" class="nav-item active" aria-current="page" title="表格"><span class="nav-item-icon"><svg class="wr-icon" aria-hidden="true"><use href="#ic-table"/></svg></span><span>表格</span></button>
+          <button id="nav-board" class="nav-item" title="白板"><span class="nav-item-icon"><svg class="wr-icon" aria-hidden="true"><use href="#ic-board"/></svg></span><span>白板</span></button>
+          <button id="nav-notes" class="nav-item" title="笔记"><span class="nav-item-icon"><svg class="wr-icon" aria-hidden="true"><use href="#ic-notebook"/></svg></span><span>笔记</span></button>
         </div>
 
         <div style="flex: 1;"></div>
@@ -136,7 +142,7 @@
             <span class="sidebar-cmdk-label">搜索</span>
             <kbd class="sidebar-cmdk-kbd">Ctrl K</kbd>
           </button>
-          <button id="nav-settings" class="nav-item"><span class="nav-item-icon"><svg class="wr-icon" aria-hidden="true"><use href="#ic-sliders"/></svg></span><span>设置</span></button>
+          <button id="nav-settings" class="nav-item" title="设置"><span class="nav-item-icon"><svg class="wr-icon" aria-hidden="true"><use href="#ic-sliders"/></svg></span><span>设置</span></button>
         </div>
       </div>
       
