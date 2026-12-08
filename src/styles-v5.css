@@ -2801,6 +2801,55 @@ body[data-skin="v4"] .sh-table .sh-cell.is-wrap:not(.is-clamped) .ft-text {
   overflow-wrap: break-word !important;
 }
 
+/* =========================================================================
+   自动行的行高必须由内容决定（2026-12-08 三修，Sir 报「字重复了」）
+   -------------------------------------------------------------------------
+   现象：列开了自动换行、行高是自动，正文一长，字就压在下一行上，
+   看着像「同一段字画了两遍」。
+
+   真因不是画两遍，是画到了格子外面（实测：行 47px、格子 46px，
+   正文 pre-wrap 换行后高 86px，底边比行底多出 48px）：
+   ① `.sh-table .sh-cell { height: 100% }`（styles.css:13299）把格子钉在 td 的高度上；
+   ② 上面那条把 `.is-wrap:not(.is-clamped)` 的 overflow 放成 visible；
+   ③ 于是超出的正文直接盖到下一行上 —— 上一行第 4、5 行字与下一行第 1 行字穿插。
+
+   自动行（tr 没有行内 height）的格子必须 height:auto，内容多高、行就多高；
+   设定值行（tr[style]）继续 height:100%，裁剪 + 省略号那套一行都不动。 */
+body[data-skin="v4"] .sh-table .sh-row:not([style]) > .sh-td > .sh-cell.is-wrap {
+  height: auto !important;
+  min-height: 42px !important;
+  align-items: flex-start !important;
+}
+/* 上下留白单独一条，且**排除正在编辑的那一格**：
+   编辑态的契约是「格子 padding:0 + 编辑器自带 9/12」，这样落点和静态态逐像素重合。
+   写在上面那条里（同特异性、后出现）会把编辑期的 padding-top 抢回 9px，
+   连同编辑器的 9px 变成 18px —— 一进编辑字就往下跳 9px（editstate 探针抓到的就是这个）。 */
+body[data-skin="v4"] .sh-table .sh-row:not([style]) > .sh-td > .sh-cell.is-wrap:not(.ft-cell-editing) {
+  padding-top: 9px !important;
+  padding-bottom: 9px !important;
+}
+
+/* =========================================================================
+   设定值行（裁剪格）的白空格必须回到 normal（2026-12-08 四修，Sir 报「字重复了」）
+   -------------------------------------------------------------------------
+   styles.css:13289 的 `.sh-table .sh-cell.is-wrap .ft-text{white-space:pre-wrap}`
+   (0,4,0) 压掉了 12568 给裁剪格写的 normal (0,3,0)：
+
+   · 裁剪格靠 `-webkit-line-clamp` 出省略号。新版 Chromium 把 line-clamp 走成
+     「块级截断 + 文本片段」实现，遇到 pre-wrap 保留的显式换行时会把同一段文字
+     按两种折行各画一遍 —— 同一行基线上叠着两段字（Sir 截图里「字重复了」）。
+     实测像素：行距 21.6px 是对的，但一行里能同时读出两行内容 ⇒ 布局没错、绘制重复。
+   · auto 行不受影响：它不裁剪，那条 :not(.is-clamped) 的 pre-wrap 继续生效，
+     显式换行照常按行显示。
+
+   代价：裁剪格是「摘要」，块内手动换行在摘要里折成空格（末尾仍然有省略号），
+   要看原文双击进编辑态或改成自动行高。 */
+body[data-skin="v4"] .sh-table .sh-cell.is-wrap.is-clamped .ft-text {
+  white-space: normal !important;
+  word-break: break-word !important;
+  overflow-wrap: anywhere !important;
+}
+
 /* ==================================================================
    抽屉里的就地编辑器（.sh-detail-cell）
    ------------------------------------------------------------------
