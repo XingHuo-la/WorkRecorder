@@ -50,9 +50,9 @@ export function applyAutoRowMax() {
   return px;
 }
 
-/** 设置页文案：「600 px」/「不限」 */
+/** 设置页文案：「最多 600 px」/「不限」 */
 export function describeAutoRowMax(px = currentMax) {
-  return px > 0 ? `${px} px` : '不限';
+  return px > 0 ? `最多 ${px} px` : '不限';
 }
 
 // ==========================================
