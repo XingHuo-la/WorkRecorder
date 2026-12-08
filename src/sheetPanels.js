@@ -1388,7 +1388,16 @@ export function openSortPanel(anchor, { fields, sorts, onApply }) {
 // ==========================================
 
 // 单元格里再大也只有几十像素，看不清图上的字。
-// 点缩略图直接铺满屏幕看原图，Esc 或点任意处关掉。
+// 点缩略图铺满屏幕看原图，支持放大 / 缩小 / 拖动，Esc 或点空白处关掉。
+//
+// 结构（2026-12-08 改）：箭头从 stage 里搬出来，变成 .sh-lightbox 的直接子元素。
+// 上一版为了修 14px 偏移把箭头塞进「图片自己的盒子」，代价是箭头永远贴着图片边缘：
+// 图一宽就跑到图中间，图一小就挤在一起。现在箭头绝对定位在视口两侧（CSS 里 22px），
+// 而 .sh-lightbox-stage 反过来撑成一个固定尺寸的「取景框」—— 图片在框里缩放、平移，
+// 框的大小与图片尺寸无关，所以箭头位置也不再受图影响。
+const LB_ZOOM_MIN = 1;   // 1 = 适应窗口
+const LB_ZOOM_MAX = 8;
+
 export function openImagePreview(src, name = '', gallery = null) {
   if (!src) return null;
   const items = (Array.isArray(gallery) && gallery.length ? gallery : [{ src, name }]).filter(item => item && item.src);
@@ -1396,32 +1405,92 @@ export function openImagePreview(src, name = '', gallery = null) {
 
   const wrap = document.createElement('div');
   wrap.className = 'sh-lightbox';
-  // 箭头必须挂在「图片自己的盒子」（.sh-lightbox-stage）里，不能挂在 .sh-lightbox 上：
-  // 后者是 position:fixed 的整屏容器，top:50% 算的是视口中心，而 figure 底下还有一行
-  // figcaption（gap 10 + 行高 18 = 28px），图片中心比视口中心高 14px —— 箭头就跟着偏 14px。
-  // 挂进 stage 之后「图片中心」就是 stage 中心，两边都不用再猜。
   wrap.innerHTML = `
     <figure class="sh-lightbox-figure">
       <div class="sh-lightbox-stage">
-        <img class="sh-lightbox-img" src="${escapeHtml(items[index].src)}" alt="${escapeHtml(items[index].name || '')}" />
-        ${items.length > 1 ? `
-          <button type="button" class="sh-lightbox-nav is-prev" data-nav="-1" aria-label="上一张">
-            <svg class="wr-icon" aria-hidden="true"><use href="#ic-chevron-right"/></svg>
-          </button>
-          <button type="button" class="sh-lightbox-nav is-next" data-nav="1" aria-label="下一张">
-            <svg class="wr-icon" aria-hidden="true"><use href="#ic-chevron-right"/></svg>
-          </button>` : ''}
+        <img class="sh-lightbox-img" src="${escapeHtml(items[index].src)}" alt="${escapeHtml(items[index].name || '')}" draggable="false" />
       </div>
       <figcaption class="sh-lightbox-cap"></figcaption>
     </figure>
+    ${items.length > 1 ? `
+      <button type="button" class="sh-lightbox-nav is-prev" data-nav="-1" aria-label="上一张">
+        <svg class="wr-icon" aria-hidden="true"><use href="#ic-chevron-right"/></svg>
+      </button>
+      <button type="button" class="sh-lightbox-nav is-next" data-nav="1" aria-label="下一张">
+        <svg class="wr-icon" aria-hidden="true"><use href="#ic-chevron-right"/></svg>
+      </button>` : ''}
+    <div class="sh-lightbox-tools" role="group" aria-label="缩放">
+      <button type="button" class="sh-lb-btn" data-zoom="out" aria-label="缩小" title="缩小（-）">−</button>
+      <span class="sh-lightbox-zoom" aria-live="off">100%</span>
+      <button type="button" class="sh-lb-btn" data-zoom="in" aria-label="放大" title="放大（+）">+</button>
+      <span class="sh-lightbox-tools-sep" aria-hidden="true"></span>
+      <button type="button" class="sh-lb-btn is-text" data-zoom="fit" title="适应窗口（0）">适应</button>
+      <button type="button" class="sh-lb-btn is-text" data-zoom="actual" title="原始像素（1）">1:1</button>
+    </div>
     <button type="button" class="sh-lightbox-close" aria-label="关闭">
       <svg class="wr-icon" aria-hidden="true"><use href="#ic-close"/></svg>
     </button>`;
   document.body.appendChild(wrap);
   requestAnimationFrame(() => wrap.classList.add('is-on'));
 
+  const stage = wrap.querySelector('.sh-lightbox-stage');
   const img = wrap.querySelector('.sh-lightbox-img');
   const cap = wrap.querySelector('.sh-lightbox-cap');
+  const zoomText = wrap.querySelector('.sh-lightbox-zoom');
+
+  // ---- 缩放状态：scale 相对「适应窗口」，平移量单位是屏幕像素 ----
+  let scale = 1;
+  let panX = 0;
+  let panY = 0;
+  let drag = null;
+  let suppressClick = false; // 拖动结束那一下的 click 不算「点击」
+
+  const stageBox = () => {
+    const r = stage.getBoundingClientRect();
+    return { w: r.width, h: r.height, cx: r.left + r.width / 2, cy: r.top + r.height / 2 };
+  };
+
+  // 边界：图比取景框大才允许平移，最多移到边贴边
+  const clampPan = () => {
+    const box = stageBox();
+    const maxX = Math.max(0, (img.offsetWidth * scale - box.w) / 2);
+    const maxY = Math.max(0, (img.offsetHeight * scale - box.h) / 2);
+    panX = Math.min(maxX, Math.max(-maxX, panX));
+    panY = Math.min(maxY, Math.max(-maxY, panY));
+  };
+
+  const applyZoom = () => {
+    img.style.transform = `translate3d(${panX.toFixed(2)}px, ${panY.toFixed(2)}px, 0) scale(${scale.toFixed(4)})`;
+    if (zoomText) zoomText.textContent = `${Math.round(scale * 100)}%`;
+    wrap.classList.toggle('is-zoomed', scale > 1.0005);
+  };
+
+  const resetZoom = () => { scale = 1; panX = 0; panY = 0; applyZoom(); };
+
+  // 以 anchor（默认取景框中心）为不动点缩放：光标/按钮下的那一点在屏幕上不动
+  const zoomTo = (next, anchorX, anchorY) => {
+    const target = Math.min(LB_ZOOM_MAX, Math.max(LB_ZOOM_MIN, next));
+    if (Math.abs(target - scale) < 1e-4) return;
+    const box = stageBox();
+    const ax = (Number.isFinite(anchorX) ? anchorX : box.cx) - box.cx;
+    const ay = (Number.isFinite(anchorY) ? anchorY : box.cy) - box.cy;
+    const k = target / scale;
+    panX = (1 - k) * ax + k * panX;
+    panY = (1 - k) * ay + k * panY;
+    scale = target;
+    if (scale <= LB_ZOOM_MIN + 1e-4) { scale = LB_ZOOM_MIN; panX = 0; panY = 0; }
+    else clampPan();
+    applyZoom();
+  };
+
+  // 原始像素：把「布局尺寸 → 原生像素」的比值当成一次缩放
+  const zoomActual = () => {
+    const natural = img.naturalWidth || 0;
+    const layout = img.offsetWidth || 0;
+    if (!natural || !layout) return;
+    const box = stageBox();
+    zoomTo(natural / layout, box.cx, box.cy);
+  };
 
   const paint = () => {
     const item = items[index];
@@ -1430,6 +1499,7 @@ export function openImagePreview(src, name = '', gallery = null) {
     cap.textContent = items.length > 1
       ? `${item.name || '图片'}　${index + 1} / ${items.length}`
       : (item.name || '');
+    resetZoom(); // 换图必须回到「适应」，否则下一张会带着上一张的缩放
   };
   paint();
 
@@ -1442,13 +1512,56 @@ export function openImagePreview(src, name = '', gallery = null) {
   const close = () => {
     wrap.classList.remove('is-on');
     document.removeEventListener('keydown', onKey, true);
+    ro?.disconnect();
     setTimeout(() => wrap.remove(), 160);
   };
   const onKey = event => {
     if (event.key === 'Escape') { event.stopPropagation(); close(); return; }
     if (event.key === 'ArrowLeft') { event.preventDefault(); event.stopPropagation(); step(-1); return; }
-    if (event.key === 'ArrowRight') { event.preventDefault(); event.stopPropagation(); step(1); }
+    if (event.key === 'ArrowRight') { event.preventDefault(); event.stopPropagation(); step(1); return; }
+    if (event.key === '+' || event.key === '=') { event.preventDefault(); event.stopPropagation(); zoomTo(scale * 1.25); return; }
+    if (event.key === '-' || event.key === '_') { event.preventDefault(); event.stopPropagation(); zoomTo(scale / 1.25); return; }
+    if (event.key === '0') { event.preventDefault(); event.stopPropagation(); resetZoom(); return; }
+    if (event.key === '1') { event.preventDefault(); event.stopPropagation(); zoomActual(); }
   };
+
+  // 滚轮缩放（含触控板捏合，WebView2 会带 ctrlKey）：必须以光标为不动点，
+  // 否则放大后想看的那块细节会跑出取景框。
+  stage.addEventListener('wheel', event => {
+    event.preventDefault();
+    zoomTo(scale * (event.deltaY < 0 ? 1.15 : 1 / 1.15), event.clientX, event.clientY);
+  }, { passive: false });
+
+  stage.addEventListener('pointerdown', event => {
+    suppressClick = false;
+    if (event.button !== 0 || scale <= 1.0005) return;
+    drag = { id: event.pointerId, x: event.clientX, y: event.clientY, px: panX, py: panY, moved: 0 };
+    try { stage.setPointerCapture(event.pointerId); } catch { /* 合成事件没有真实 pointerId，忽略 */ }
+    wrap.classList.add('is-panning');
+  });
+  stage.addEventListener('pointermove', event => {
+    if (!drag || event.pointerId !== drag.id) return;
+    const dx = event.clientX - drag.x;
+    const dy = event.clientY - drag.y;
+    drag.moved = Math.max(drag.moved, Math.abs(dx), Math.abs(dy));
+    panX = drag.px + dx;
+    panY = drag.py + dy;
+    clampPan();
+    applyZoom();
+  });
+  const endDrag = event => {
+    if (!drag) return;
+    if (drag.moved > 4) suppressClick = true;
+    drag = null;
+    wrap.classList.remove('is-panning');
+    try { stage.releasePointerCapture(event.pointerId); } catch { /* 同上 */ }
+  };
+  stage.addEventListener('pointerup', endDrag);
+  stage.addEventListener('pointercancel', endDrag);
+
+  // 窗口/取景框尺寸变了要重新夹一次平移量，不然图会被留在框外
+  const ro = new ResizeObserver(() => { clampPan(); applyZoom(); });
+  ro.observe(stage);
 
   wrap.addEventListener('click', event => {
     const nav = event.target.closest('[data-nav]');
@@ -1457,11 +1570,25 @@ export function openImagePreview(src, name = '', gallery = null) {
       step(Number(nav.dataset.nav));
       return;
     }
-    if (event.target.closest('.sh-lightbox-close') || event.target === wrap) { close(); return; }
-    // 点图片本身也关掉，符合「点哪都能退出」的直觉
+    const zoomBtn = event.target.closest('[data-zoom]');
+    if (zoomBtn) {
+      event.stopPropagation();
+      const act = zoomBtn.dataset.zoom;
+      if (act === 'in') zoomTo(scale * 1.25);
+      else if (act === 'out') zoomTo(scale / 1.25);
+      else if (act === 'actual') zoomActual();
+      else resetZoom();
+      return;
+    }
+    if (event.target.closest('.sh-lightbox-close')) { close(); return; }
+    if (event.target.closest('.sh-lightbox-tools')) return;
+    if (suppressClick) { suppressClick = false; return; }
+    // 放大态下点击留给拖拽，不关灯箱；适应态保持「点哪都能退出」的老手感
+    if (scale > 1.0005) return;
     close();
   });
   document.addEventListener('keydown', onKey, true);
+  img.addEventListener('load', () => { if (scale > 1.0005) { clampPan(); applyZoom(); } });
   return close;
 }
 

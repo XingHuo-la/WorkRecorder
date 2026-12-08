@@ -2615,6 +2615,10 @@ body[data-skin="v4"] .sh-attmenu-kbd {
 
 /* =========================================================================
    大图预览：左右翻页箭头（2026-11-23）
+   ⚠ 2026-12-08 起「箭头相对图片定位」这条已被推翻：Sir 要求箭头钉在两侧、
+      不随图片大小跑，箭头已搬出 stage 挂到 .sh-lightbox 上，stage 改成固定
+      尺寸的取景框 —— 以本节末尾「大图预览 v2」那段为准，本节的定位规则
+      只剩底色/尺寸/描边还生效（left/right 已被后者覆盖）。
    -------------------------------------------------------------------------
    用户报「换图时箭头定位有问题，而且看不清」，探针量到的两个独立病因：
 
@@ -4276,4 +4280,134 @@ body[data-skin="v4"] .sh-table .sh-cell.is-capped > .ft-text {
   white-space: normal !important;
   word-break: break-word !important;
   overflow-wrap: anywhere !important;
+}
+
+/* =========================================================================
+   大图预览 v2（2026-12-08）：箭头钉在两侧 + 放大缩小
+   -------------------------------------------------------------------------
+   Sir 的两条要求：
+     ① 多图切换的箭头不要跟着图片大小跑，固定钉在两侧；
+     ② 看图要有最基础的能力 —— 放大、缩小（方便看细节）。
+
+   上一版（2616 行那段）把箭头挂进 .sh-lightbox-stage 是为了修 14px 偏移，
+   代价就是箭头永远贴着图片边缘：图一宽箭头就跑到图中间，图一小两个箭头挤一起。
+   这一版反过来做：
+     · .sh-lightbox-stage 撑成固定尺寸的「取景框」（与图片无关）；
+     · 箭头变成 .sh-lightbox 的直接子元素，absolute 到视口两侧；
+     · 图片在取景框里用 transform 缩放/平移（JS 写内联，见 openImagePreview）。
+   取景框两侧各留 88px（箭头 40 + 22 边距 + 26 余量），所以箭头永远落在图外。
+   ========================================================================= */
+
+/* 取景框：宽高固定，跟图片大小无关 */
+body[data-ui="v3"] .sh-lightbox-figure > .sh-lightbox-stage {
+  position: relative !important;
+  width: calc(100vw - 176px) !important;
+  height: calc(100vh - 208px) !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  max-height: none !important;
+  overflow: visible !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+}
+
+/* 放大后必须裁边，否则图片会盖住图注和工具条；适应态不裁，免得把投影切出直边 */
+body[data-ui="v3"] .sh-lightbox.is-zoomed .sh-lightbox-stage { overflow: hidden !important; }
+body[data-ui="v3"] .sh-lightbox.is-zoomed .sh-lightbox-stage { cursor: grab !important; }
+body[data-ui="v3"] .sh-lightbox.is-panning .sh-lightbox-stage { cursor: grabbing !important; }
+
+/* 图片：适应取景框（不放大），缩放交给 transform */
+body[data-ui="v3"] .sh-lightbox-figure > .sh-lightbox-stage > img.sh-lightbox-img {
+  max-width: 100% !important;
+  max-height: 100% !important;
+  width: auto !important;
+  height: auto !important;
+  transform-origin: center center !important;
+  will-change: transform !important;
+  user-select: none !important;
+  -webkit-user-drag: none !important;
+  touch-action: none !important;
+}
+
+/* 箭头：视口两侧固定 22px，垂直居中于视口（不再参与图片布局） */
+body[data-ui="v3"] .sh-lightbox > button.sh-lightbox-nav {
+  position: absolute !important;
+  top: 50% !important;
+  left: auto !important;
+  right: auto !important;
+  transform: translateY(-50%) !important;
+  z-index: 3 !important;
+}
+body[data-ui="v3"] .sh-lightbox > button.sh-lightbox-nav.is-prev { left: 22px !important; }
+body[data-ui="v3"] .sh-lightbox > button.sh-lightbox-nav.is-next { right: 22px !important; }
+
+/* ---- 底部缩放工具条 ---- */
+body[data-ui="v3"] .sh-lightbox-tools {
+  position: absolute !important;
+  left: 50% !important;
+  bottom: 22px !important;
+  z-index: 4 !important;
+  transform: translateX(-50%) !important;
+  display: flex !important;
+  align-items: center !important;
+  gap: 2px !important;
+  padding: 5px 8px !important;
+  border: 1px solid rgba(255, 255, 255, .14) !important;
+  border-radius: 999px !important;
+  background: rgba(10, 13, 18, .78) !important;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .45) !important;
+  backdrop-filter: blur(10px) !important;
+  -webkit-backdrop-filter: blur(10px) !important;
+}
+
+/* v3 的全局 button（styles-v3.css:420）会吃掉底色/字色，选择器必须写 (0,2,2) */
+body[data-ui="v3"] button.sh-lb-btn {
+  width: 30px !important;
+  height: 30px !important;
+  min-height: 0 !important;
+  padding: 0 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  border: 0 !important;
+  border-radius: 8px !important;
+  background: transparent !important;
+  color: #fff !important;
+  font-size: 17px !important;
+  font-weight: 600 !important;
+  line-height: 1 !important;
+  cursor: pointer !important;
+  transition: background .15s ease !important;
+}
+
+body[data-ui="v3"] button.sh-lb-btn.is-text {
+  width: auto !important;
+  padding: 0 10px !important;
+  font-size: 12px !important;
+  font-weight: 500 !important;
+  color: rgba(255, 255, 255, .86) !important;
+}
+
+body[data-ui="v3"] button.sh-lb-btn:hover {
+  background: rgba(255, 255, 255, .18) !important;
+  color: #fff !important;
+}
+body[data-ui="v3"] button.sh-lb-btn:active { background: rgba(255, 255, 255, .26) !important; }
+
+body[data-ui="v3"] .sh-lightbox-zoom {
+  min-width: 46px !important;
+  text-align: center !important;
+  color: rgba(255, 255, 255, .88) !important;
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  font-variant-numeric: tabular-nums !important;
+  letter-spacing: .01em !important;
+}
+
+body[data-ui="v3"] .sh-lightbox-tools-sep {
+  width: 1px !important;
+  height: 16px !important;
+  margin: 0 4px !important;
+  background: rgba(255, 255, 255, .18) !important;
 }
