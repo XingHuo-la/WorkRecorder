@@ -65,7 +65,12 @@ export function describeAutoRowMax(px = currentMax) {
 const padCache = new Map();
 
 function cellPaddingY(cell) {
-  const key = `${cell.dataset.key || ''}|${cell.classList.contains('is-wrap') ? 'w' : 'n'}`;
+  // 键里必须带「有没有图」：带图的格子上下 4px、普通格子 0、换行列 9px ——
+  // 同一列里空格子与带图格子混排，只按列名缓存会把 0 用到处处都是
+  // （实测过：行高差 8px，选中框还是小方块）。
+  const key = `${cell.dataset.key || ''}|${cell.classList.contains('is-wrap') ? 'w' : 'n'}|${
+    cell.querySelector('img.ft-att-thumb') ? 'img' : '-'
+  }`;
   const hit = padCache.get(key);
   if (hit !== undefined) return hit;
   const cs = getComputedStyle(cell);
@@ -85,11 +90,24 @@ export function cellContentHeight(cell) {
     const h = img.getBoundingClientRect().height;
     if (h > inner) inner = h;
   });
-  return Math.max(cell.scrollHeight, Math.round(inner + cellPaddingY(cell)));
+  const own = inner + cellPaddingY(cell);
+  // cell.scrollHeight 兜住「不是 .ft-text 又不是图片」的内容（笔记胶囊、文件胶囊……），
+  // 但它会被我们自己写的 min-height 撑大 —— 只有超出已写入值时才当成内容高度，
+  // 否则量到的永远是上一轮的铺满高度，行就再也缩不回去。
+  const applied = parseFloat(cell.style.minHeight) || 0;
+  const raw = cell.scrollHeight;
+  const honest = raw > applied + 1 ? raw : 0;
+  return Math.max(42, own, honest);
 }
 
 /**
- * 量一遍自动行：内容比行高低就补 min-height；超过上限的格子打 .is-capped 出省略号。
+ * 量一遍自动行：这一行最高需要多少，就把**每个**格子都铺到那个高度；
+ * 超过上限的格子打 .is-capped 出省略号。
+ *
+ * 为什么每格都铺到行高，而不是只写「自己的内容高度」：
+ * 格子只长到内容高度时，它比行矮一截 —— 选中框（.sh-cell.is-active 的 inset 阴影）
+ * 就缩成格子里的小方块（2026-12-08 Sir 报的就是这个）。铺满之后整格高亮。
+ *
  * 设定值行（tr 带内联 height）一律跳过 —— 那是另一套裁剪逻辑（sheetPage#syncClamps）。
  *
  * root 可以是整张表、一行、甚至一个格子（只有那一行会被重量）——
@@ -107,18 +125,19 @@ export function syncAutoRows(root) {
   rows.forEach(tr => {
     if (tr.getAttribute('style')) return; // 设定值行
     if (tr.classList.contains('is-live-height')) return; // 编辑中：让编辑器自己长
-    tr.querySelectorAll('.sh-cell').forEach(cell => {
-      // 编辑中的格子量到的是编辑器自己的高度（会成环），跳过
-      if (cell.classList.contains('ft-cell-editing')) return;
-      const need = cellContentHeight(cell);
-      const target = cap > 0 ? Math.min(need, cap) : need;
-      const applied = parseFloat(cell.style.minHeight) || 0;
+    // 编辑中的格子量到的是编辑器自己的高度（会成环），这一轮不参与
+    const cells = [...tr.querySelectorAll('.sh-cell')].filter(cell => !cell.classList.contains('ft-cell-editing'));
+    if (!cells.length) return;
+    const needs = cells.map(cellContentHeight);
+    const rowNeed = Math.max(...needs);
+    const fill = cap > 0 ? Math.min(rowNeed, cap) : rowNeed;
+    cells.forEach((cell, index) => {
       // min-height 必须带 important：v5 给自动行的换行格写过 42px !important，
       // 不带 important 的内联值压不过它。
-      if (Math.abs(applied - target) > 1) {
-        cell.style.setProperty('min-height', `${target}px`, 'important');
+      if (Math.abs((parseFloat(cell.style.minHeight) || 0) - fill) > 1) {
+        cell.style.setProperty('min-height', `${fill}px`, 'important');
       }
-      const overCap = cap > 0 && need > cap + 1;
+      const overCap = cap > 0 && needs[index] > cap + 1;
       if (overCap) {
         if (!cell.classList.contains('is-capped')) cell.classList.add('is-capped');
         // 上下内边距 18（9+9），一行 21.6（line-height 1.6 × 13.5）——与 syncClamps 同口径
