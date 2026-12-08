@@ -545,7 +545,8 @@ export function openAttachmentSourceMenu(anchorEl, handlers = {}) {
 
 // ==========================================
 // 单元格格式面板（底色 / 对齐 / 换行）
-// ==========================================const CELL_BG_SWATCHES = ['', '#0f172a', '#1e293b', '#334155', '#7f1d1d', '#14532d', '#1e3a8a', '#4c1d95', '#78350f'];
+// ==========================================
+const CELL_BG_SWATCHES = ['', '#0f172a', '#1e293b', '#334155', '#7f1d1d', '#14532d', '#1e3a8a', '#4c1d95', '#78350f'];
 
 export function openCellFormatPanel(anchor, { field, columnFormat = {}, cellFormat = {} }, handlers = {}) {
   let merged = { ...columnFormat, ...cellFormat };
