@@ -4,6 +4,7 @@ import { initTodoModule } from './todo.js';
 import { initLogModule, renderHistoryList } from './log.js';
 import { initTimelineModule, renderTimeline } from './timeline.js';
 import { initSettingsModule } from './settings.js';
+import { setAutoRowMax } from './rowMetrics.js';
 import { initQuickCapture } from './quickCapture.js';
 import { countTodayItems, renderTodayTimeline } from './todayTimeline.js';
 import { initSearchModule } from './search.js';
@@ -123,6 +124,12 @@ async function initApp() {
   }
 
   await loadData();
+  // 自动行高上限要在第一屏渲染之前落地（设置页里改走 setAutoRowMax，不用重启）
+  try {
+    setAutoRowMax(Number(appData.settings?.auto_row_max_px));
+  } catch (error) {
+    logToFile('error', `自动行高上限应用失败: ${error?.stack || error}`);
+  }
 
   // 表格页的数据访问走注入：sheetStore.js 本身零顶层依赖（只认 adapter），
   // 调试壳（_debug/sheet-review.html）可绕过 Tauri 直接复用同一套渲染与交互。

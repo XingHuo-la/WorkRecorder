@@ -16,6 +16,8 @@ import { mountFillHandle, mountRowResizer } from './gridGestures.js';
 import { undoStack } from './undoCore.js';
 // 保存与关窗提示共用同一个「有没有未保存改动」判断（见 saveGuard）
 import { registerDirtySource } from './saveGuard.js';
+// 自动行的行高：量「这一行所有单元格的内容」（含图片）+ 按设置封顶，都在 rowMetrics 里
+import { syncAutoRows } from './rowMetrics.js';
 import { renderCell, openCellEditor, renderFieldIcon, FIELD_TYPE_LABELS } from './fieldTypes.js';
 // 「这一列里已经有哪些值」——字段面板自动补选项用（纯函数，可在单测里跑）
 import { columnValueStats, unmatchedTokens, optionsFromValues } from './fieldCheck.js';
@@ -852,6 +854,8 @@ function renderBodyRows(reset) {
   rebuildCellIndex();
   // 折行行数要按「这一刻的实际高度」修正：附件图片还没解码完时行矮，
   // 后面每次 img load 会再修正一次（见 initSheetPage 里的捕获监听）。
+  // 自动行先补一次「内容高度」（含图片），再算裁剪行数。
+  syncAutoRows(tbody);
   syncClamps(tbody);
 }
 
@@ -2575,8 +2579,9 @@ function applyCellFormatToEl(cellEl, field, row) {
     cellEl.style.removeProperty('--clamp');
     cellEl.classList.remove('is-clamped');
   }
-  // 格式是就地改的（格子已经在 DOM 里）：立刻按真实行高修正一遍折行行数
-  if (cellEl.isConnected) syncClamps(cellEl);
+  // 格式是就地改的（格子已经在 DOM 里）：立刻按真实行高修正一遍折行行数。
+  // 换成/去掉换行会改变内容高度，所以自动行的 min-height 也要重量。
+  if (cellEl.isConnected) { syncAutoRows(cellEl); syncClamps(cellEl); }
 }
 
 // 格式改动很频繁（点一下一个色块），350ms 合并成一次写库，拖动/连点都不卡。
@@ -3291,12 +3296,25 @@ export function syncClamps(root) {
   });
 }
 
+// 自动行：「行高 ≥ 该行所有单元格内容」由 rowMetrics#syncAutoRows 量（含图片），
+// 这里只负责在正确时机调它 —— 渲染后、图片 load 后、改设置后、改格式后。
 let clampSyncFrame = 0;
-function scheduleClampSync() {
+let clampRoots = new Set();
+let clampAll = false;
+function scheduleClampSync(root) {
+  if (root) clampRoots.add(root); else clampAll = true;
   if (clampSyncFrame) return;
   clampSyncFrame = requestAnimationFrame(() => {
     clampSyncFrame = 0;
-    syncClamps();
+    // 整表量一次（渲染后）或只量图片所在的那一行（一张张 load 时全表重排会卡）
+    const targets = clampAll ? [null] : [...clampRoots];
+    clampAll = false;
+    clampRoots = new Set();
+    targets.forEach(target => {
+      // 先补行高再算裁剪行数：顺序反了的话，裁剪行数会按「补高之前」的行算
+      syncAutoRows(target || undefined);
+      syncClamps(target || undefined);
+    });
   });
 }
 
@@ -4748,6 +4766,8 @@ async function onResizeEnd() {
   const state2 = resizeState;
   resizeState = null;
   if (!state2) return;
+  // 列宽变了 ⇒ 折行变了 ⇒ 自动行需要的高度也变了（重量一次，别留一片空白）
+  scheduleClampSync();
   try {
     await patchField(state2.field.id, { width: state2.width });
   } catch (error) {
@@ -5188,8 +5208,11 @@ export async function initSheetPage() {
     // 附件图片解码完才知道行真正多高（tr 的 height 只是下限）⇒ 折行行数重算一次。
     // load 不冒泡，但捕获阶段能收到后代 img 的事件。
     host.addEventListener('load', event => {
-      if (event.target instanceof HTMLImageElement) scheduleClampSync();
+      // 只重量这张图所在的那一行：一张张 load，全表重排会卡（500 行的表尤其明显）
+      if (event.target instanceof HTMLImageElement) scheduleClampSync(event.target.closest('.sh-row') || undefined);
     }, true);
+    // 设置里改了「自动行高上限」：不用重画整张表，重量一次行高就够
+    window.addEventListener('wr:auto-row-max', () => scheduleClampSync());
     host.addEventListener('dblclick', onHostDblClick);
     host.addEventListener('contextmenu', onHostContextMenu);
     document.addEventListener('keydown', event => {

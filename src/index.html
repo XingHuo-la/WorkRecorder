@@ -602,6 +602,20 @@
               </div>
             </section>
 
+            <section class="settings-card" aria-labelledby="settings-table-title">
+              <div class="settings-card-head">
+                <span class="settings-card-icon" aria-hidden="true"><svg class="wr-icon" aria-hidden="true"><use href="#ic-table"/></svg></span>
+                <div><h2 id="settings-table-title">表格</h2><p>行高怎么长、长到哪儿停。</p></div>
+              </div>
+              <div class="settings-list">
+                <div class="settings-row">
+                  <div class="settings-row-copy"><strong>自动行高上限</strong><span>自动行随内容长高，但不超过这个高度；超过的格子按上限裁剪，双击进编辑看全文。0 表示不限。</span></div>
+                  <div id="auto-row-max-display" class="settings-row-control"><span id="auto-row-max-text">最多 600 px</span><button id="auto-row-max-edit-btn" class="icon-btn">更改</button></div>
+                  <div id="auto-row-max-edit" class="settings-row-control" style="display: none;"><input type="number" id="auto-row-max-input" class="hero-input settings-number-input" min="0" max="2000" aria-label="自动行高上限像素"><span>px</span><button id="auto-row-max-cancel-btn" class="icon-btn">取消</button><button id="auto-row-max-save-btn" class="primary-btn">确定</button></div>
+                </div>
+              </div>
+            </section>
+
             <section class="settings-card" aria-labelledby="settings-freecell-title">
               <div class="settings-card-head">
                 <span class="settings-card-icon" aria-hidden="true"><svg class="wr-icon" aria-hidden="true"><use href="#ic-cards"/></svg></span>

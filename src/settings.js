@@ -1,6 +1,7 @@
 import { appData, loadData, dbExecute, dbQuery } from './data.js'; 
 import { escapeHtml, escapeInlineJsString } from './htmlUtils.js';
 import { logToFile } from './logger.js';
+import { setAutoRowMax, getAutoRowMax, describeAutoRowMax, AUTO_ROW_MAX_DEFAULT, AUTO_ROW_MAX_MIN, AUTO_ROW_MAX_MAX } from './rowMetrics.js';
 const check = window.__TAURI__.updater?.check;
 const relaunch = window.__TAURI__.process?.relaunch;
 const { invoke } = window.__TAURI__.core || window.__TAURI__;
@@ -396,6 +397,39 @@ export function initSettingsModule() {
       }
       import('./todo.js').then(m => m.autoCleanupTodos({ confirmBeforeCleanup: false }));
   };
+
+  // 自动行高上限（表格页的行高封顶）：样式变量 + settings 表一起改
+  const autoMaxDisplay = document.getElementById('auto-row-max-display');
+  const autoMaxEdit = document.getElementById('auto-row-max-edit');
+  const autoMaxText = document.getElementById('auto-row-max-text');
+  const autoMaxInput = document.getElementById('auto-row-max-input');
+  if (autoMaxDisplay && autoMaxEdit && autoMaxText && autoMaxInput) {
+      const renderAutoMax = () => {
+          autoMaxText.innerText = describeAutoRowMax();
+          autoMaxDisplay.style.display = 'flex';
+          autoMaxEdit.style.display = 'none';
+      };
+      renderAutoMax();
+      document.getElementById('auto-row-max-edit-btn').onclick = () => {
+          autoMaxInput.value = getAutoRowMax();
+          autoMaxDisplay.style.display = 'none';
+          autoMaxEdit.style.display = 'flex';
+          autoMaxInput.focus();
+          autoMaxInput.select?.();
+      };
+      document.getElementById('auto-row-max-cancel-btn').onclick = renderAutoMax;
+      document.getElementById('auto-row-max-save-btn').onclick = async () => {
+          // 允许 0（不限）；其余夹到 120~2000，免得手滑写成 5 把整张表压成一行
+          let val = parseInt(autoMaxInput.value, 10);
+          if (!Number.isFinite(val) || val < 0) val = AUTO_ROW_MAX_DEFAULT;
+          if (val > 0 && val < AUTO_ROW_MAX_MIN) val = AUTO_ROW_MAX_MIN;
+          if (val > AUTO_ROW_MAX_MAX) val = AUTO_ROW_MAX_MAX;
+          appData.settings.auto_row_max_px = val;
+          await dbExecute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", ["auto_row_max_px", val]);
+          setAutoRowMax(val);
+          renderAutoMax();
+      };
+  }
 
   const pathTextEl = document.getElementById('data-path-text');
   invoke('get_current_db_path')

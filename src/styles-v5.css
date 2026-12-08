@@ -4212,3 +4212,68 @@ body[data-skin="v4"] .lib-page {
   width: 100% !important;
   max-width: none !important;
 }
+
+/* =========================================================================
+   自动行高：把「这一行所有单元格」都算进去 + 封顶（2026-12-08 五修）
+   -------------------------------------------------------------------------
+   Sir 报：最后一行的附件图片只露了一截，「自适应行高没考虑图片」。
+
+   两件事一起改：
+   ① **图片永远不被裁**。原来自动行的缩略图是 `object-fit: cover` +
+      `max-height: 220px`：只要图片框的宽高比和原图不一致（行被别的东西压住、
+      或者列窄到高度先顶到上限），cover 就会把图的上下（或左右）裁掉一块 ——
+      看起来正是「图片没显示全」。改成 `contain` 之后最差只是整体缩小，
+      不可能缺一块。固定行高的行同理（它一直是 cover，宽图左右被切）。
+   ② **行高有上限**。上限来自 `--sh-auto-max`（设置 → 表格 → 自动行高上限，
+      默认 600px，0 = 不限）。超过上限的格子由 JS 打上 `.is-capped`，
+      按上限裁剪并在末尾出省略号；这里只管样式，测量在 sheetPage#syncAutoRows。
+
+   为什么高度不能只靠 table 的自动布局：图片是异步解码的，行高在图片量到之前
+   只有文字那么高，之后要靠重排补 —— 这条链上任何一处（td 的 height:100%、
+   组的 overflow:hidden、flex 的 align-items:center）都可能把格子钉住。
+   所以 sheetPage 那边还有一次「内容比行高就补 min-height」的兜底测量，
+   CSS 只负责「补上去之后长得对」。
+   ========================================================================= */
+
+/* 自动行的图片：按比例完整显示，宽度铺满，高度跟着比例走（不越过行上限） */
+body[data-skin="v4"] .sh-table .sh-row:not([style]) > .sh-td > .sh-cell .ft-att-thumb:not(.is-folded) {
+  object-fit: contain !important;
+  object-position: left top !important;
+  width: 100% !important;
+  height: auto !important;
+  max-height: var(--sh-auto-img-max, 220px) !important;
+  flex: 0 0 auto !important;
+}
+
+/* 图片组跟着图片走：不要 100% 高度、不要裁（那是「一叠图」用的） */
+body[data-skin="v4"] .sh-table .sh-row:not([style]) > .sh-td > .sh-cell .ft-att-group {
+  height: auto !important;
+  max-height: none !important;
+  overflow: visible !important;
+  align-items: flex-start !important;
+}
+
+/* 固定行高：图片改成 contain，宽图不再被左右切掉 */
+body[data-skin="v4"] .sh-table .sh-row[style] > .sh-td > .sh-cell .ft-att-thumb:not(.is-folded) {
+  object-fit: contain !important;
+  object-position: center !important;
+}
+
+/* 超过上限的格子：按上限裁 + 末尾省略号（行高不会再长） */
+body[data-skin="v4"] .sh-table .sh-row:not([style]) > .sh-td > .sh-cell.is-capped {
+  max-height: var(--sh-auto-max, 600px) !important;
+  overflow: hidden !important;
+  align-items: flex-start !important;
+}
+
+/* 裁剪摘要用 -webkit-box + line-clamp；白空格必须 normal ——
+   pre-wrap 配 line-clamp 在新版 Chromium 会把同一段文字画两遍（见上面 2838 行的四修） */
+body[data-skin="v4"] .sh-table .sh-cell.is-capped > .ft-text {
+  display: -webkit-box !important;
+  -webkit-box-orient: vertical !important;
+  -webkit-line-clamp: var(--clamp, 8) !important;
+  overflow: hidden !important;
+  white-space: normal !important;
+  word-break: break-word !important;
+  overflow-wrap: anywhere !important;
+}
