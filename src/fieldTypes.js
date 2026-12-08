@@ -437,8 +437,8 @@ function unmarkEditing(cellEl) {
   cellEl.closest('.sh-row')?.classList.remove('is-live-height');
 }
 
-// 编辑器随内容长高的上限：和 measureRowHeight 的 600 一致。
-// 到顶之后不再长，改成「内部滚动 + 光标跟随」——一行长到几千像素没法用。
+// 编辑器随内容长高的上限。到顶之后不再长，改成「内部滚动 + 光标跟随」——
+// 一行长到几千像素没法用。
 const EDITOR_MAX_HEIGHT = 600;
 
 // ---- 文本：单行内嵌输入 ----

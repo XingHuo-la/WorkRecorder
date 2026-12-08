@@ -2756,11 +2756,16 @@ body[data-skin="v4"] .sh-table .sh-row.is-live-height .sh-cell {
    负边距会把它的高度贡献吃掉 18px —— 内容 40px 的编辑器只让格子长 22px，
    格子永远停在 42px（实测：行高 43→43、scrollHeight 40 装在里面被裁）。
    改成「格子内边距归零 + 编辑器自己带 9/12 内边距」：文字落点不变（都是 +9/+12），
-   盒子高度却等于真实内容高度，行才有得长。 */
-body[data-skin="v4"] .sh-table .sh-row.is-live-height .sh-cell.is-wrap {
+   盒子高度却等于真实内容高度，行才有得长。
+
+   **只作用于正在编辑的那一格（.ft-cell-editing）**：这条规则以前写作
+   `.sh-row.is-live-height .sh-cell.is-wrap`，于是同一行里没被编辑的换行格
+   也一起丢了 24px 侧内边距 —— 内容变宽就少折一行（实测：「原因」列 3 行变 2 行），
+   提交后又弹回 3 行，肉眼就是「编辑时整行的字在跳」。 */
+body[data-skin="v4"] .sh-table .sh-row.is-live-height .sh-cell.is-wrap.ft-cell-editing {
   padding: 0 !important;
 }
-body[data-skin="v4"] .sh-table .sh-row.is-live-height .sh-cell.is-wrap > .ft-inline-input {
+body[data-skin="v4"] .sh-table .sh-row.is-live-height .sh-cell.is-wrap.ft-cell-editing > .ft-inline-input {
   margin: 0 !important;
   padding: 9px 12px !important;
   width: 100% !important;
@@ -2774,6 +2779,26 @@ body[data-skin="v4"] .sh-table .sh-row.is-live-height .ft-inline-input.is-multil
   white-space: pre-wrap !important;
   overflow-wrap: anywhere !important;
   word-break: break-word !important;
+}
+
+/* =========================================================================
+   自动行高的行：换行列显示全文，行高跟着内容（2026-12-08 二修）
+   -------------------------------------------------------------------------
+   上一版把所有「没 clamp 的换行列」都压成一行（styles.css 的「表格是索引」），
+   结果 Sir 的反馈是「非编辑态显示的字好少」——描述列只看得见一个「1.」，
+   剩下几行全被省略号吃掉，而行本身还空着一大片（附件图片把它顶高了）。
+
+   现在的语义对齐 Excel：**行高没被手动设过（row.height=0）= 自动**，
+   换行的内容全部显示、行高由内容决定；只有设过行高的行才按设定值裁剪出省略号。
+   所以这里把 nowrap 那条压回来（:not(.is-clamped) 排除裁剪格 —— 它靠
+   line-clamp 出省略号，overflow 必须是 hidden）。 */
+body[data-skin="v4"] .sh-table .sh-cell.is-wrap:not(.is-clamped),
+body[data-skin="v4"] .sh-table .sh-cell.is-wrap:not(.is-clamped) .ft-text {
+  white-space: pre-wrap !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
+  word-break: break-word !important;
+  overflow-wrap: break-word !important;
 }
 
 /* ==================================================================

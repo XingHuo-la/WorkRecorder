@@ -850,6 +850,9 @@ function renderBodyRows(reset) {
   tbody.insertAdjacentHTML('beforeend', html);
   state.rendered = end;
   rebuildCellIndex();
+  // 折行行数要按「这一刻的实际高度」修正：附件图片还没解码完时行矮，
+  // 后面每次 img load 会再修正一次（见 initSheetPage 里的捕获监听）。
+  syncClamps(tbody);
 }
 
 function bindScroll() {
@@ -2572,6 +2575,8 @@ function applyCellFormatToEl(cellEl, field, row) {
     cellEl.style.removeProperty('--clamp');
     cellEl.classList.remove('is-clamped');
   }
+  // 格式是就地改的（格子已经在 DOM 里）：立刻按真实行高修正一遍折行行数
+  if (cellEl.isConnected) syncClamps(cellEl);
 }
 
 // 格式改动很频繁（点一下一个色块），350ms 合并成一次写库，拖动/连点都不卡。
@@ -3219,62 +3224,29 @@ async function applyRowHeight(row, height) {
   }
   row.height = next;
   undoStack.push({
-    label: next ? `调整行高到 ${next}px` : '恢复默认行高',
+    label: next ? `调整行高到 ${next}px` : '改为自动行高',
     undo: async () => { await setRowHeight(row.id, before || null); row.height = before; renderSheet(); },
     redo: async () => { await setRowHeight(row.id, next || null); row.height = next; renderSheet(); },
   });
   renderSheet();
 }
 
-// 最适合的行高：文字按列宽折行算行数，图片按列宽等比折算高度，取最大。
-function estimateLines(text, width, fontSize = 13.5, lineHeight = 21) {
-  if (!text) return 1;
-  const canvas = estimateLines._canvas || (estimateLines._canvas = document.createElement('canvas'));
-  const ctx = canvas.getContext('2d');
-  ctx.font = `${fontSize}px system-ui, -apple-system, "Noto Sans SC", sans-serif`;
-  let lines = 1;
-  let current = 0;
-  for (const char of String(text)) {
-    if (char === '\n') { lines += 1; current = 0; continue; }
-    const w = ctx.measureText(char).width;
-    if (current + w > width) { lines += 1; current = w; }
-    else current += w;
-  }
-  return Math.max(1, lines);
+// 最适合的行高 = 「自动」（2026-12-08 改语义）。
+//
+// 以前这里按内容量一遍、把结果**写成一个固定像素值**（按 13.5px 字宽估行数 × 21 + 20），
+// 于是「最适合」变成了一次性快照：之后内容变多、列宽变化都不会再跟 —— Sir 的原话是
+// 「好像我这个自动设置行高，是基于内容，调整一次而已」。而那个估算还经常低估
+// （按 13.5px 字宽猜折行），估出 28px 就把行压成一行，反过来又变成「非编辑态字好少」。
+//
+// 现在写回 NULL：行高由内容实时决定（换行列显示全文、行跟着长），
+// 想固定就用菜单里的像素输入框（那一份逻辑没动）。
+async function autoFitRow(row) {
+  const before = Number(row.height) || 0;
+  await applyRowHeight(row, 0);
+  toast(before ? '行高已改为自动，随内容变化' : '行高已经是自动的（随内容变化）');
 }
 
-function measureRowHeight(row) {
-  const cols = visibleOf(state.fields);
-  let height = 42;
-  cols.forEach(field => {
-    const value = row.values[field.key];
-    if (value == null || value === '') return;
-
-    if (field.type === 'attachment') {
-      // 折叠式多图与单图一样：第一张铺满列宽，行高跟着它的比例走
-      const items = Array.isArray(value) ? value.filter(item => item && item.path) : [];
-      const first = items[0];
-      if (first?.w && first?.h) {
-        const imgHeight = Math.round((fieldWidth(field) - 24) * (Number(first.h) / Number(first.w)));
-        height = Math.max(height, imgHeight + 18);
-      }
-      return;
-    }
-
-    if (field.type !== 'text') return;
-    const wrap = isWrapField(field);
-    const text = String(value);
-    if (!wrap) {
-      // 单行：内容再长也只需要一行
-      return;
-    }
-    const usable = Math.max(40, fieldWidth(field) - 26);
-    const lines = estimateLines(text, usable);
-    height = Math.max(height, lines * 21 + 20);
-  });
-  return Math.min(600, Math.max(28, Math.round(height)));
-}
-
+// 列上的「换行」开关（格子上可以再单独覆盖，见 applyCellFormatToEl）
 function isWrapField(field) {
   try {
     const parsed = field?.options ? JSON.parse(field.options) : null;
@@ -3284,10 +3256,48 @@ function isWrapField(field) {
   }
 }
 
-async function autoFitRow(row) {
-  const height = measureRowHeight(row);
-  await applyRowHeight(row, height);
-  toast(`行高已按内容调整为 ${height}px`);
+// 静态态的折行行数按「这一行实际有多高」算，不按 row.height。
+//
+// tr 的 height 在表格里只是**下限**：附件图片（现象图）会把行顶到 130px，
+// 而行高还写着 28 —— 按 28 算 clamp 只有 1 行，格子下面空着一大片却只显示「1.」，
+// 这正是「非编辑态显示的字好少」。图片是异步载入的，所以渲染后量一次、
+// 每次图片 load 再量一次（见 initSheetPage 里的捕获监听）。
+//
+// 测量口径必须用 **tr 的高度**：.is-clamped 格自己是 height:auto，量它等于量它自己的
+// 内容（成环）。又因为补行会让内容变高，取 max(设定值, 当前行高) 当下限 ——
+// 只会把已有的空白填满，不会自己把行越撑越高。
+function clampCellsOf(scope) {
+  if (!scope) return [];
+  const list = [...scope.querySelectorAll('.sh-cell.is-clamped')];
+  if (scope.matches?.('.sh-cell.is-clamped')) list.unshift(scope);
+  return list;
+}
+
+// 导出给探针单独调用（渲染路径之外的唯一用途）
+export function syncClamps(root) {
+  const scope = root || host;
+  if (!scope) return;
+  clampCellsOf(scope).forEach(cell => {
+    const tr = cell.closest('.sh-row');
+    if (!tr) return;
+    const stored = parseFloat(tr.style.height) || 0;
+    const rowHeight = Math.max(stored, tr.getBoundingClientRect().height);
+    if (!rowHeight) return;
+    // 上下内边距 18（9+9），一行 21.6（line-height 1.6 × 13.5）
+    const lines = Math.max(1, Math.floor((rowHeight - 18) / 21.6));
+    if (lines !== Number(cell.style.getPropertyValue('--clamp'))) {
+      cell.style.setProperty('--clamp', String(lines));
+    }
+  });
+}
+
+let clampSyncFrame = 0;
+function scheduleClampSync() {
+  if (clampSyncFrame) return;
+  clampSyncFrame = requestAnimationFrame(() => {
+    clampSyncFrame = 0;
+    syncClamps();
+  });
 }
 
 function openDetail(row) {
@@ -5175,6 +5185,11 @@ export async function initSheetPage() {
     host.addEventListener('dragstart', event => {
       if (event.target.closest('.sh-cell')) event.preventDefault();
     });
+    // 附件图片解码完才知道行真正多高（tr 的 height 只是下限）⇒ 折行行数重算一次。
+    // load 不冒泡，但捕获阶段能收到后代 img 的事件。
+    host.addEventListener('load', event => {
+      if (event.target instanceof HTMLImageElement) scheduleClampSync();
+    }, true);
     host.addEventListener('dblclick', onHostDblClick);
     host.addEventListener('contextmenu', onHostContextMenu);
     document.addEventListener('keydown', event => {

@@ -366,8 +366,9 @@ export function openRowMenu(anchor, row, index, handlers = {}) {
       </button>
     </div>
     <button type="button" class="sh-menu-item" data-act="autofit-row">
-      <svg class="wr-icon" aria-hidden="true"><use href="#ic-swap"/></svg>最适合的行高
+      <svg class="wr-icon" aria-hidden="true"><use href="#ic-swap"/></svg>自动行高${Number(row.height) ? '' : '（当前）'}
     </button>
+    <div class="sh-menu-hint">自动 = 换行的内容全部显示，行高跟着内容走；在上面填个数值就固定成那个高度</div>
     <div class="sh-menu-sep"></div>
     <!-- 行层级：子项挂在当前行下面；提升一级把它交还给祖父 -->
     <button type="button" class="sh-menu-item" data-act="add-child">
