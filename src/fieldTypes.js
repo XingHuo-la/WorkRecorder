@@ -460,6 +460,10 @@ function openTextEditor(cellEl, field, value, actions) {
   const cellTopNow = cellEl.getBoundingClientRect().top;
   const firstBlock = cellEl.firstElementChild;
   const textTopPad = firstBlock ? Math.max(0, Math.round(firstBlock.getBoundingClientRect().top - cellTopNow)) : 9;
+  // 格子「本来有多高」也在这里量：进入编辑后 td 是 auto，而编辑器一挂上去就
+  // 按内容撑开（field-sizing:content），再去量 td 拿到的是编辑器自己的高度 ——
+  // 会一路正反馈到几千像素，把 600 的封顶绕过去。
+  const cellBoxBefore = inDrawer ? 0 : (cellEl.parentElement?.clientHeight || 0);
   // 只在换行列上放开：单行格子的行高本来就不该被撑开
   if (rowEl && multiline) rowEl.classList.add('is-live-height');
 
@@ -537,9 +541,16 @@ function openTextEditor(cellEl, field, value, actions) {
       const grow = () => {
         input.style.setProperty('height', 'auto', 'important');
         const need = input.scrollHeight;
-        input.style.setProperty('height', `${Math.min(EDITOR_MAX_HEIGHT, need)}px`, 'important');
-        // 到顶后内容超高：Enter 是提交，输入几乎都发生在末尾，贴底就能看见光标
-        if (need > EDITOR_MAX_HEIGHT && input.selectionStart === input.value.length) {
+        const capped = Math.min(EDITOR_MAX_HEIGHT, need);
+        // 格子比内容高时，框要铺满格子 —— 否则就是 Sir 说的「输入框略小于单元格」：
+        // 同一行被附件图片顶高（tr 的 height 只是下限）或行高是设定值时，td 有 130px，
+        // 而格子/编辑器只有内容高度 121px，底部空出一条，看着像框没盖住格子。
+        // 用进编辑**之前**量的格子高度（cellBoxBefore），不能现量 —— 见上面的注释。
+        const floor = Math.max(capped, cellBoxBefore);
+        input.style.setProperty('height', `${floor}px`, 'important');
+        // 内容比框高（封顶 600 / 或格子就是这么高）：Enter 是提交，输入几乎都在末尾，
+        // 贴底就能看见光标
+        if (need > floor && input.selectionStart === input.value.length) {
           input.scrollTop = input.scrollHeight;
         }
         keepCellInView();
