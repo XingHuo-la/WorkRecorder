@@ -236,8 +236,10 @@ body[data-skin="v4"] .sh-cell .ft-inline-input {
    「换个表格双击，文字跑到格子顶端去了」。
    改成 auto：跟随单元格自己的 align-items（普通行顶对齐 / 拖高过的行居中 /
    格式面板设的 is-v-top|middle|bottom 也一样），编辑器就永远是「文字原地不动」。
-   height:auto 让 textarea 按内容撑开（field-sizing:content 可用时最准；
-   不可用时 rows=1 也够用，JS 那边会用 important 的 inline 高度兜底）。 */
+   height:auto 让 textarea 按内容撑开，真的多高由 fieldTypes.js 每敲一个字量
+   scrollHeight 写回 inline 高度（固定行高也一样，双击进编辑就是「临时看清全文」）。
+   以前这里写的是 max-height:100% —— 那正是「行永远长不高、只能看见一行」的
+   一半原因：百分比 max-height 在 42px 的格子上就等于把编辑器钉死在 42px 以内。 */
 body[data-skin="v4"] .sh-cell.is-wrap .ft-inline-input,
 body[data-skin="v4"] .sh-cell.is-wrap .ft-inline-input.is-multiline {
   margin: -9px -12px !important;
@@ -245,7 +247,7 @@ body[data-skin="v4"] .sh-cell.is-wrap .ft-inline-input.is-multiline {
   width: auto !important;
   align-self: auto !important;
   height: auto !important;
-  max-height: 100% !important;
+  max-height: none !important;
   /* 曾经是 overflow:auto —— 于是「普通行（没 clamp）+ 换行列」的编辑器
      被 styles.css 的 nowrap 压成一行后，长文字直接变成一条原生横向滚动条
      画在格子里（用户截图那条灰条）。编辑器里永远不该出现滚动条：
@@ -2731,41 +2733,47 @@ body[data-ui="v3"] button.sh-lightbox-close .wr-icon {
 }
 
 /* =========================================================================
-   固定行高 + 双击编辑：编辑器不许把行顶开、不许露原生滚动条（2026-11-23）
+   编辑中的行：临时放开行高（2026-12-08 改）
    -------------------------------------------------------------------------
-   用户报「行高固定的条件下双击编辑，体验很差」，截图里是一条原生横向滚动条
-   加半截被裁掉的文字。探针量到的真身：
+   上一版的规矩是「固定行高的行，编辑器不许把行顶开」，靠 .is-row-capped 把
+   高度钉死在静态文字块高度。Sir 的实际体验是：打两行就看不见自己写的话，
+   要挪着光标才看得到 —— 那就没法用。
 
-     tr 的 height 在表格里只是**下限**，td 又是 height:100%（相对一个由内容
-     决定的 tr 高度）→ 循环依赖。textarea 按内容长到 129.6px，整行从 43px
-     被顶到 139.6px；max-height:100% 在这个循环里解析不出值，形同失效；
-     overflow:auto 于是把溢出的内容变成滚动条，画在格子里。
-
-   所以高度不能交给 CSS 百分比，得由 JS 钉死（fieldTypes.js 的
-   fixedRowEditorHeight：量静态文字块多高，编辑器就多高 —— 固定行高下这块
-   已经被 clamp 成 n 行）。这一节只负责把盒子摆回文字原位并堵住滚动条：
-
-   - margin/padding 归零：上面那组 -9px/-12px 是给「跟随单元格内边距」用的，
-     高度钉死之后再负边距会把盒子顶到格外、文字左移 12px；
-   - overflow:hidden：超出的内容藏起来（光标由 fieldTypes.js 在末尾输入时贴底）；
-   - field-sizing:fixed：禁掉按内容长高，否则行照样被顶开；
-   - ::-webkit-scrollbar 一并隐藏，老内核（不识别 scrollbar-width）也不露馅。
+   现在按 Excel 的语义来（微软支持页原文：开自动换行的行「grows taller as you
+   type」；一旦手动拖过行高就停止自动调整）：
+     · 自适应行（没设过高度）：编辑长多高，行就多高；
+     · 设过行高的行：双击进编辑时也**临时**放开（.is-live-height），能看全文，
+       提交后静态态重新 clamp，行弹回设定值。
+   格子在固定行高下是 `height:100%`（贴住设定值），不放开就顶不动行 —— 这就是
+   下面这条规则存在的理由；tr 的 inline height 依然留着（表格里它只是下限）。
    ========================================================================= */
-body[data-skin="v4"] .sh-table .sh-row[style] > .sh-td > .sh-cell.is-wrap > .ft-inline-input.is-row-capped {
-  margin: 0 !important;
-  padding: 0 !important;
-  width: 100% !important;
-  max-width: 100% !important;
-  min-height: 0 !important;
-  max-height: none !important;
-  align-self: auto !important;
-  overflow: hidden !important;
-  scrollbar-width: none !important;
-  field-sizing: fixed !important;
+body[data-skin="v4"] .sh-table .sh-row.is-live-height > .sh-td,
+body[data-skin="v4"] .sh-table .sh-row.is-live-height .sh-cell {
+  height: auto !important;
 }
 
-body[data-skin="v4"] .sh-table .sh-row[style] > .sh-td > .sh-cell.is-wrap > .ft-inline-input.is-row-capped::-webkit-scrollbar {
-  display: none !important;
+/* 编辑期间盒模型要「实心」：原来编辑器靠 margin:-9px/-12px 抵消格子内边距，
+   负边距会把它的高度贡献吃掉 18px —— 内容 40px 的编辑器只让格子长 22px，
+   格子永远停在 42px（实测：行高 43→43、scrollHeight 40 装在里面被裁）。
+   改成「格子内边距归零 + 编辑器自己带 9/12 内边距」：文字落点不变（都是 +9/+12），
+   盒子高度却等于真实内容高度，行才有得长。 */
+body[data-skin="v4"] .sh-table .sh-row.is-live-height .sh-cell.is-wrap {
+  padding: 0 !important;
+}
+body[data-skin="v4"] .sh-table .sh-row.is-live-height .sh-cell.is-wrap > .ft-inline-input {
+  margin: 0 !important;
+  padding: 9px 12px !important;
+  width: 100% !important;
+  box-sizing: border-box !important;
+}
+
+/* 表格是「索引」，没 clamp 的行静态态被压成一行（nowrap + 省略号），
+   编辑器会继承这个 nowrap —— 于是打字时文字一路往右跑、行高永远不变。
+   编辑期间必须真的换行（你在写一段话，不是在看索引）；提交后静态态照旧收成一行。 */
+body[data-skin="v4"] .sh-table .sh-row.is-live-height .ft-inline-input.is-multiline {
+  white-space: pre-wrap !important;
+  overflow-wrap: anywhere !important;
+  word-break: break-word !important;
 }
 
 /* ==================================================================

@@ -432,28 +432,14 @@ function markEditing(cellEl) {
 
 function unmarkEditing(cellEl) {
   cellEl.classList.remove('ft-cell-editing');
+  // 顺手摘掉「临时放开行高」：所有收尾路径（Esc / 提交 / 换格 / 失焦）都会走到这里，
+  // 行高就不会因为某个分支提前 return 而永久停在 auto。静态态自己会 clamp 回设定值。
+  cellEl.closest('.sh-row')?.classList.remove('is-live-height');
 }
 
-// 固定行高的行（tr 带 inline height），编辑器的合法高度 = 静态文字块的高度。
-//
-// 为什么不能靠 CSS 的 max-height:100%：tr 的 height 在表格里只是「下限」，
-// td 又是 height:100%（相对于一个由内容决定的 tr 高度），成了循环依赖 ——
-// 实测 42px 的行会被 textarea 顶到 139px，同时 max-height 解析不出值而失效，
-// 格子里反而冒出原生滚动条（用户截图里的那条灰色横条）。
-//
-// 固定行高的格子已经把文字 clamp 成 n 行，静态文字块多高、编辑器就该多高：
-// 高度一致 ⇒ 行撑不开、首行落点不跳、多出来的内容交给 overflow:hidden。
-// 返回 0 表示「不是固定行高」，仍按 field-sizing:content 随内容长高。
-function fixedRowEditorHeight(cellEl) {
-  if (!cellEl.closest('.sh-row[style]')) return 0;
-  // 量「格子里那块内容」的高度：有字时是 .ft-text（固定行高下已被 clamp 成 n 行），
-  // 空格子时是占位符那一个 span。不能用整格高度 —— 空格子的占位符是一行居中，
-  // 编辑器却会在整格里顶格排，文字照样跳（实测高行空格差 84px）。
-  const block = cellEl.firstElementChild;
-  const measured = block ? block.getBoundingClientRect().height : 0;
-  if (measured > 0) return Math.ceil(measured);
-  return 22;
-}
+// 编辑器随内容长高的上限：和 measureRowHeight 的 600 一致。
+// 到顶之后不再长，改成「内部滚动 + 光标跟随」——一行长到几千像素没法用。
+const EDITOR_MAX_HEIGHT = 600;
 
 // ---- 文本：单行内嵌输入 ----
 function openTextEditor(cellEl, field, value, actions) {
@@ -465,8 +451,18 @@ function openTextEditor(cellEl, field, value, actions) {
   // 截图里的「展示两行、点开变一行」就是这一条造成的。
   const inDrawer = cellEl.classList.contains('sh-detail-cell');
   const multiline = inDrawer || cellEl.classList.contains('is-wrap');
-  // 必须在清空内容之前量：静态文字块的高度正是编辑器的目标高度
-  const capHeight = multiline ? fixedRowEditorHeight(cellEl) : 0;
+  // 固定行高的行：格子是 height:100%（贴着设定值），编辑时要临时放开，
+  // 否则编辑器再高也顶不动行。提交时摘掉这个类，静态态照旧 clamp 回设定高度
+  // —— 这就是「双击临时看清全文，提交后弹回去」。
+  const rowEl = inDrawer ? null : cellEl.closest('.sh-row');
+  // 「静态文字离格子上沿多远」必须在加 is-live-height **之前**量：
+  // 那个类会把格子内边距归零，量到的是改完之后的位置（实测 9px 会变成 0）。
+  const cellTopNow = cellEl.getBoundingClientRect().top;
+  const firstBlock = cellEl.firstElementChild;
+  const textTopPad = firstBlock ? Math.max(0, Math.round(firstBlock.getBoundingClientRect().top - cellTopNow)) : 9;
+  // 只在换行列上放开：单行格子的行高本来就不该被撑开
+  if (rowEl && multiline) rowEl.classList.add('is-live-height');
+
   // 抽屉里的字号/行高是被好几层样式叠出来的（.ft-text 13.5/1.55、正文格 15/1.75、
   // 不同 data-size 还会改），写死任何一组都对不上。直接量静态内容那一个块，
   // 把 font-size / line-height / 字距抄给输入框 —— 以后再加样式层也不会跳。
@@ -502,19 +498,15 @@ function openTextEditor(cellEl, field, value, actions) {
   }
   cellEl.appendChild(input);
 
-  if (capHeight) {
-    // 固定行高：把高度钉死，配合 styles-v5 的 .is-row-capped 规则
-    input.classList.add('is-row-capped');
-    input.style.setProperty('height', `${capHeight}px`, 'important');
-    // 盒子只有 n 行高，内容一多就超出可视区。overflow:hidden 时浏览器不一定
-    // 替我们把光标滚进视野，所以在末尾输入时手动贴底（Enter 是提交，输入几乎都发生在末尾）。
-    input.addEventListener('input', () => {
-      if (input.selectionStart === input.value.length) input.scrollTop = input.scrollHeight;
-    });
-  } else if (multiline) {
+  if (multiline && !inDrawer) {
+    // 上内边距 = 静态文字的偏移（见上面 textTopPad）：落点不跳，盒子还跟着内容长
+    input.style.setProperty('padding', `${textTopPad}px 12px`, 'important');
+  }
+
+  if (multiline) {
     input.rows = 1;
     if (inDrawer) {
-      // 抽屉：同步把高度撑到内容高度。
+      // 抽屉：不在表格里，没有行高要算，照着内容同步撑高就行。
       // 走不了 rAF（后台标签页 / headless 下会被饿死，量出来永远只有一行），
       // 也不能只靠 field-sizing:content（老内核没这个属性）。
       // 读 scrollHeight 会强制一次同步布局，拿到的就是当前内容的真实高度。
@@ -525,21 +517,35 @@ function openTextEditor(cellEl, field, value, actions) {
       input.addEventListener('input', fit);
       fit();
     } else {
-      // 优先用 CSS 的 field-sizing: content（浏览器自己按内容算高度，最准）。
-      // 老内核不支持时退回手动量 scrollHeight —— 但要等一帧，否则量到的是空内容。
-      const supportsFieldSizing = window.CSS?.supports?.('field-sizing', 'content');
-      if (!supportsFieldSizing) {
-        const grow = () => {
-          // 必须带 important：styles-v5 里换行列的编辑器统一写的是 height:auto !important
-          //（为了「文字原地不动」，不能让输入框拉满整格），普通 inline 高度压不过它，
-          // 结果就是多行文字永远只显示第一行。
-          input.style.setProperty('height', 'auto', 'important');
-          input.style.setProperty('height', `${input.scrollHeight}px`, 'important');
-        };
-        input.addEventListener('input', grow);
-        requestAnimationFrame(grow);
-        setTimeout(grow, 30);
-      }
+      // 表格里：编辑时随内容长高，行跟着长（tr 的 height 在表格里只是下限）。
+      // 固定行高的行也走这条路 —— 差别只在 .is-live-height 把格子从 height:100%
+      // 放开；提交后编辑器移除、静态态重新 clamp，行自己就弹回设定值。
+      //
+      // 为什么不赌 field-sizing:content：它只对 textarea 有效、各内核行为还不一致，
+      // 而「读了 scrollHeight 就是真实高度」是确定的（代价是一次同步布局）。
+      // 之前正因为「浏览器支持 field-sizing 就跳过手动兜底」，而 CSS 里其实
+      // 从没写过这条声明，编辑器永远 rows=1 高 —— 用户看到的就是「打一行就看不见」。
+      const scroller = cellEl.closest('[data-scroll]');
+      // 行往上长会把格子顶出视野：先保底边、再保顶边（Excel 也是这么跟的）
+      const keepCellInView = () => {
+        if (!scroller || !cellEl.isConnected) return;
+        const r = cellEl.getBoundingClientRect();
+        const s = scroller.getBoundingClientRect();
+        if (r.bottom > s.bottom - 8) scroller.scrollTop += r.bottom - (s.bottom - 8);
+        else if (r.top < s.top + 8) scroller.scrollTop -= (s.top + 8) - r.top;
+      };
+      const grow = () => {
+        input.style.setProperty('height', 'auto', 'important');
+        const need = input.scrollHeight;
+        input.style.setProperty('height', `${Math.min(EDITOR_MAX_HEIGHT, need)}px`, 'important');
+        // 到顶后内容超高：Enter 是提交，输入几乎都发生在末尾，贴底就能看见光标
+        if (need > EDITOR_MAX_HEIGHT && input.selectionStart === input.value.length) {
+          input.scrollTop = input.scrollHeight;
+        }
+        keepCellInView();
+      };
+      input.addEventListener('input', grow);
+      grow();
     }
   }
 
@@ -549,6 +555,8 @@ function openTextEditor(cellEl, field, value, actions) {
     settled = true;
     const next = input.value;
     input.remove();
+    // unmarkEditing 里顺带摘掉「临时放开行高」的标记，必须在放回原内容之前 ——
+    // 否则会有一帧内容已经 clamp、格子却还是 auto。
     unmarkEditing(cellEl);
     // 任何分支都先把原内容放回去，保存成功后由 commit 重新渲染
     cellEl.innerHTML = restore;
