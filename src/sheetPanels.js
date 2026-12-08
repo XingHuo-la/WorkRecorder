@@ -1583,8 +1583,9 @@ export function openImagePreview(src, name = '', gallery = null) {
     if (event.target.closest('.sh-lightbox-close')) { close(); return; }
     if (event.target.closest('.sh-lightbox-tools')) return;
     if (suppressClick) { suppressClick = false; return; }
-    // 放大态下点击留给拖拽，不关灯箱；适应态保持「点哪都能退出」的老手感
-    if (scale > 1.0005) return;
+    // 放大态下「点图片」不关（那一下是留给拖拽的），但点图片外的空白照关；
+    // 适应态保持「点哪都能退出」的老手感。
+    if (scale > 1.0005 && event.target === img) return;
     close();
   });
   document.addEventListener('keydown', onKey, true);
