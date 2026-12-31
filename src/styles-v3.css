@@ -313,8 +313,7 @@ body[data-ui="v3"] .sidebar-cmdk-kbd {
 
 body[data-ui="v3"] .wb-head,
 body[data-ui="v3"] .rec-head,
-body[data-ui="v3"] .subview-page-head,
-body[data-ui="v3"] .freecell-gamebar {
+body[data-ui="v3"] .subview-page-head{
   display: flex !important;
   flex-direction: row !important;
   align-items: center !important;
@@ -329,8 +328,7 @@ body[data-ui="v3"] .freecell-gamebar {
 
 body[data-ui="v3"] .wb-head h1,
 body[data-ui="v3"] .rec-head h1,
-body[data-ui="v3"] .subview-page-head h1,
-body[data-ui="v3"] .freecell-game-title h1 {
+body[data-ui="v3"] .subview-page-head h1{
   margin: 0 !important;
   color: var(--text-main) !important;
   font-size: 14px !important;
@@ -339,8 +337,7 @@ body[data-ui="v3"] .freecell-game-title h1 {
   line-height: 1.2 !important;
 }
 body[data-ui="v3"] .subview-page-head p,
-body[data-ui="v3"] .subview-kicker,
-body[data-ui="v3"] .freecell-kicker {
+body[data-ui="v3"] .subview-kicker{
   display: none !important;
 }
 body[data-ui="v3"] .wb-head-left { gap: 8px !important; }
@@ -621,7 +618,6 @@ body[data-ui="v3"] .today-section,
 body[data-ui="v3"] .completed-todos-section,
 body[data-ui="v3"] .input-card,
 body[data-ui="v3"] .composer-card,
-body[data-ui="v3"] .freecell-game-shell,
 body[data-ui="v3"] .record-card,
 body[data-ui="v3"] .note-card {
   border: 0 !important;

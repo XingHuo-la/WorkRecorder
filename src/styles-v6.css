@@ -1,0 +1,1751 @@
+/* =====================================================================
+   设计层 v6：记录详情的「分组卡片」+ 卡片布局编辑器
+   ---------------------------------------------------------------------
+   为什么新开一层而不是继续往 v5 尾部堆：
+     v5 里那套 `.rd-fields .sh-detail-field[data-size=…]` 是围着「两列键值网格 +
+     96px 高度预算」写的（62px 定宽标签、26px 行高、pill 压到 20px）。新卡片是
+     分组 + 1~3 列 + 每块字号，两套模型互斥。留着旧的当回退壳，新的单独一层：
+     删掉 styles-v6.css 的 <link> 就回到旧版，不用碰 v5 的几千行。
+
+   所有规则都带 `body[data-skin="v4"]` 前缀 —— 旧层的 !important 太多，
+   不靠前缀压不住（比如 styles.css:11898 给 .ft-text 的 13.5px）。
+   ===================================================================== */
+
+/* ---- 字段区头部 ------------------------------------------------------ */
+body[data-skin="v4"] .rd-fields .rd-fields-head {
+  margin: 0 0 8px;
+}
+
+body[data-skin="v4"] .rd-fields .rd-fields-cfg {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 4px;
+  width: auto !important;
+  height: 24px;
+  min-height: 0 !important;
+  padding: 0 7px !important;
+  border: 1px solid transparent !important;
+  border-radius: 7px !important;
+  background: transparent !important;
+  color: var(--v4-text-2) !important;
+  font-size: 11.5px !important;
+  line-height: 1 !important;
+  opacity: 1;
+}
+
+body[data-skin="v4"] .rd-fields .rd-fields-cfg:hover {
+  opacity: 1;
+  border-color: var(--v4-line) !important;
+  background: var(--v4-surface) !important;
+  color: var(--v4-text) !important;
+}
+
+body[data-skin="v4"] .rd-fields .rd-fields-cfg .wr-icon {
+  width: 13px;
+  height: 13px;
+}
+
+body[data-skin="v4"] .rd-fields-cfg-text {
+  letter-spacing: 0.02em;
+}
+
+/* ---- 卡片 ------------------------------------------------------------ */
+body[data-skin="v4"] .rd-fields-grid {
+  display: block !important;
+}
+
+body[data-skin="v4"] .rd-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+body[data-skin="v4"] .rd-sec {
+  padding: 8px 12px 12px;
+  border: 1px solid var(--v4-line);
+  border-radius: 12px;
+  background: var(--v4-surface);
+}
+
+body[data-skin="v4"] .rd-sec-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 0 9px;
+  cursor: pointer;
+  user-select: none;
+}
+
+body[data-skin="v4"] .rd-sec-title {
+  color: var(--v4-text-2);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  line-height: 1.4;
+}
+
+body[data-skin="v4"] .rd-sec-count {
+  color: var(--v4-text-2);
+  font-size: 10.5px;
+  font-weight: 400;
+  opacity: 0.7;
+}
+
+body[data-skin="v4"] .rd-sec-caret {
+  width: 12px;
+  height: 12px;
+  margin-left: auto;
+  color: var(--v4-text-3);
+  opacity: 0.6;
+  transform: rotate(90deg);
+  transition: transform 0.15s ease;
+}
+
+body[data-skin="v4"] .rd-sec.is-collapsed .rd-sec-caret {
+  transform: rotate(0deg);
+}
+
+body[data-skin="v4"] .rd-sec.is-collapsed .rd-sec-grid {
+  display: none !important;
+}
+
+body[data-skin="v4"] .rd-sec-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--rd-cols, 1), minmax(0, 1fr));
+  column-gap: 10px;
+  row-gap: 9px;
+}
+
+/* ---- 一块 ------------------------------------------------------------ */
+body[data-skin="v4"] .rd-fld {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+body[data-skin="v4"] .rd-fld[data-span="2"] {
+  grid-column: span 2;
+}
+
+body[data-skin="v4"] .rd-fld[data-span="3"] {
+  grid-column: span 3;
+}
+
+body[data-skin="v4"] .rd-fld-label {
+  order: -1;
+  color: var(--v4-text-2) !important;
+  font-size: 11px !important;
+  font-weight: 500 !important;
+  letter-spacing: 0.02em;
+  line-height: 1.4 !important;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+body[data-skin="v4"] .rd-fld[data-label="hidden"] .rd-fld-label {
+  display: none !important;
+}
+
+/* 标签与值左缘对齐：值格有 7px 内边距（给 hover 背景留的），标签也要缩进同样的量，
+   否则「客户」贴着卡片边、值往里缩进 7px，看着像两列没对齐。 */
+body[data-skin="v4"] .rd-fld[data-label="above"] .rd-fld-label {
+  padding: 0 7px;
+}
+
+body[data-skin="v4"] .rd-fld[data-label="left"] {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 10px;
+}
+
+body[data-skin="v4"] .rd-fld[data-label="left"] .rd-fld-label {
+  flex: 0 0 auto;
+  max-width: 46%;
+  padding-top: 3px;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  word-break: break-word;
+}
+
+body[data-skin="v4"] .rd-fld[data-label="left"] .rd-fld-cell {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* 值格子：静止态没有边框（密度），hover 才浮出可编辑的暗示 */
+body[data-skin="v4"] .rd-fld-cell {
+  min-height: 24px !important;
+  height: auto !important;
+  padding: 3px 7px !important;
+  border: 1px solid transparent !important;
+  border-radius: 7px !important;
+  background: transparent !important;
+  color: var(--v4-text) !important;
+  font-size: var(--rd-fs, 13px) !important;
+  font-weight: var(--rd-fw, 400) !important;
+  line-height: 1.5 !important;
+  cursor: text;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+body[data-skin="v4"] .rd-fld-cell:hover {
+  border-color: var(--v4-line) !important;
+  background: color-mix(in srgb, var(--v4-text) 5%, transparent) !important;
+}
+
+body[data-skin="v4"] .rd-fld-cell:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 1px;
+}
+
+body[data-skin="v4"] .rd-fld[data-big="1"] .rd-fld-cell {
+  line-height: 1.32 !important;
+  letter-spacing: -0.01em;
+}
+
+body[data-skin="v4"] .rd-fld.is-empty .rd-fld-cell {
+  border-style: dashed;
+  border-color: var(--v4-line);
+}
+
+/* 值内部统一听格子：旧层给 .ft-text/.ft-date/.ft-pill 各写了一套 !important 字号，
+   不接管的话「调大字号」只有长文本变大、胶囊纹丝不动。 */
+body[data-skin="v4"] .rd-fld-cell [class*="ft-"] {
+  font-size: 1em !important;
+  line-height: inherit !important;
+}
+
+body[data-skin="v4"] .rd-fld-cell .ft-text {
+  font-size: 1em !important;
+  white-space: pre-wrap !important;
+  overflow-wrap: anywhere;
+}
+
+body[data-skin="v4"] .rd-fld-cell .ft-number,
+body[data-skin="v4"] .rd-fld-cell .ft-date,
+body[data-skin="v4"] .rd-fld-cell .ft-status {
+  font-size: 1em !important;
+  line-height: inherit !important;
+}
+
+/* 日期在旧层是 44% 透明（表格里为了弱化），但卡片里它是「正在被读的那条值」，
+   跟旁边的文本一个色阶；否则交付日期看着像占位符/禁用态。 */
+body[data-skin="v4"] .rd-fld-cell .ft-date,
+body[data-skin="v4"] .rd-fld-cell .ft-number {
+  color: var(--v4-text) !important;
+}
+
+body[data-skin="v4"] .rd-fld-cell.rd-pv-cell .ft-pill,
+body[data-skin="v4"] .rd-fields .sh-detail-cell.rd-fld-cell .ft-pill {
+  font-size: 0.9em !important;
+  line-height: 1.55 !important;
+  padding: 0.1em 0.6em !important;
+  border-radius: 999px !important;
+}
+
+body[data-skin="v4"] .rd-fld-cell .ft-pill-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+body[data-skin="v4"] .rd-fld-cell .ft-cell-empty {
+  color: var(--v4-text-3) !important;
+  font-size: 0.95em !important;
+}
+
+/* 附件缩略图：卡片里跟着字号走会怪，固定小一号 */
+body[data-skin="v4"] .rd-fld-cell .ft-att-thumb {
+  width: 84px !important;
+  height: 56px !important;
+  border-radius: 6px !important;
+}
+
+/* ---- 空态 ------------------------------------------------------------ */
+body[data-skin="v4"] .rd-card.is-empty {
+  align-items: center;
+  gap: 8px;
+  padding: 20px 12px;
+  border: 1px dashed var(--v4-line);
+  border-radius: 12px;
+  text-align: center;
+}
+
+body[data-skin="v4"] .rd-card-empty {
+  color: var(--v4-text-3) !important;
+  font-size: 12px !important;
+}
+
+body[data-skin="v4"] .rd-card-empty-btn {
+  height: 26px !important;
+  min-height: 0 !important;
+  padding: 0 10px !important;
+  border: 1px solid var(--v4-line) !important;
+  border-radius: 7px !important;
+  background: transparent !important;
+  color: var(--v4-text-2) !important;
+  font-size: 11.5px !important;
+  box-shadow: none !important;
+}
+
+body[data-skin="v4"] .rd-card-empty-btn:hover {
+  background: var(--v4-surface-2) !important;
+  color: var(--v4-text) !important;
+}
+
+/* =====================================================================
+   卡片布局编辑器（全屏）
+   ===================================================================== */
+body[data-skin="v4"] .cle-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 4100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(6, 10, 18, 0.55);
+}
+
+body[data-skin="v4"] .cle-panel {
+  display: grid;
+  grid-template-rows: 58px minmax(0, 1fr) 40px;
+  width: min(1180px, calc(100vw - 48px));
+  height: min(760px, calc(100vh - 48px));
+  overflow: hidden;
+  border: 1px solid var(--v4-line-2);
+  border-radius: 16px;
+  background: var(--bg-card);
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.18),
+    0 32px 80px rgba(0, 0, 0, 0.32);
+}
+
+body[data-skin="v4"] .cle-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 0 18px;
+  border-bottom: 1px solid var(--v4-line);
+}
+
+body[data-skin="v4"] .cle-title {
+  margin: 0;
+  color: var(--v4-text);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+body[data-skin="v4"] .cle-sub {
+  margin: 2px 0 0;
+  color: var(--v4-text-3);
+  font-size: 11.5px;
+  font-weight: 400;
+}
+
+body[data-skin="v4"] .cle-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+body[data-skin="v4"] .cle-dirty {
+  color: var(--status-warning, #b45309);
+  font-size: 11.5px;
+}
+
+body[data-skin="v4"] .cle-btn {
+  height: 30px !important;
+  min-height: 0 !important;
+  padding: 0 12px !important;
+  border: 1px solid var(--v4-line-2) !important;
+  border-radius: 8px !important;
+  background: transparent !important;
+  color: var(--v4-text) !important;
+  box-shadow: none !important;
+  font-family: var(--v4-sans, inherit) !important;
+  font-size: 12.5px !important;
+  font-weight: 400 !important;
+  line-height: 1 !important;
+  transform: none !important;
+}
+
+body[data-skin="v4"] .cle-btn:hover {
+  background: var(--v4-surface-2) !important;
+}
+
+body[data-skin="v4"] .cle-btn.is-primary {
+  border-color: transparent !important;
+  background: var(--v4-solid) !important;
+  color: var(--v4-solid-ink) !important;
+  font-weight: 500 !important;
+}
+
+body[data-skin="v4"] .cle-btn.is-primary:hover {
+  filter: brightness(1.06);
+}
+
+body[data-skin="v4"] .cle-btn.is-danger {
+  color: var(--color-danger, #dc2626) !important;
+  border-color: color-mix(in srgb, var(--color-danger, #dc2626) 32%, transparent) !important;
+}
+
+body[data-skin="v4"] .cle-btn[disabled] {
+  opacity: 0.4;
+  cursor: default;
+}
+
+body[data-skin="v4"] .cle-body {
+  display: grid;
+  grid-template-columns: 236px minmax(0, 1fr) 280px;
+  min-height: 0;
+}
+
+body[data-skin="v4"] .cle-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+
+body[data-skin="v4"] .cle-pane-pool,
+body[data-skin="v4"] .cle-pane-inspect {
+  border-right: 1px solid var(--v4-line);
+}
+
+body[data-skin="v4"] .cle-pane-inspect {
+  border-right: 0;
+  border-left: 1px solid var(--v4-line);
+}
+
+body[data-skin="v4"] .cle-pane-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px 8px;
+  color: var(--v4-text-3);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+}
+
+body[data-skin="v4"] .cle-count {
+  font-weight: 400;
+  opacity: 0.7;
+}
+
+body[data-skin="v4"] .cle-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 10px 6px;
+  padding: 0 8px;
+  border: 1px solid var(--v4-line);
+  border-radius: 8px;
+  background: var(--v4-surface);
+}
+
+body[data-skin="v4"] .cle-search .wr-icon {
+  width: 13px;
+  height: 13px;
+  color: var(--v4-text-3);
+}
+
+body[data-skin="v4"] .cle-search input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 28px !important;
+  min-height: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+  color: var(--v4-text) !important;
+  font-size: 12px !important;
+  box-shadow: none !important;
+}
+
+body[data-skin="v4"] .cle-pool {
+  flex: 1 1 auto;
+  overflow: auto;
+  padding: 2px 6px 8px;
+}
+
+body[data-skin="v4"] .cle-pool-item {
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  column-gap: 6px;
+  row-gap: 1px;
+  align-items: center;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  cursor: grab;
+}
+
+body[data-skin="v4"] .cle-pool-item:hover {
+  background: var(--v4-surface);
+  border-color: var(--v4-line);
+}
+
+body[data-skin="v4"] .cle-pool-item.is-dragging {
+  opacity: 0.45;
+}
+
+body[data-skin="v4"] .cle-pool-grip {
+  grid-row: 1 / span 2;
+  grid-column: 1;
+  color: var(--v4-text-3);
+  font-size: 11px;
+  opacity: 0.6;
+}
+
+body[data-skin="v4"] .cle-pool-name {
+  grid-row: 1;
+  grid-column: 2;
+  overflow: hidden;
+  color: var(--v4-text);
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 类型放第二行左列（原来挤在右侧、竖着居中对齐两行，读起来像乱码），
+   右侧整列留给「未放置 / 已隐藏」这种异常态徽标。 */
+body[data-skin="v4"] .cle-pool-type {
+  grid-row: 2;
+  grid-column: 2;
+  color: var(--v4-text-2);
+  font-size: 10.5px;
+}
+
+body[data-skin="v4"] .cle-pool-state {
+  grid-row: 1 / span 2;
+  grid-column: 3;
+  align-self: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--v4-surface-2);
+  color: var(--v4-text-2);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+body[data-skin="v4"] .cle-pool-item.is-placed .cle-pool-name {
+  color: var(--v4-text);
+}
+
+body[data-skin="v4"] .cle-pool-item.is-hidden .cle-pool-name {
+  color: var(--v4-text-3);
+  text-decoration: line-through;
+}
+
+body[data-skin="v4"] .cle-pane-foot {
+  padding: 8px 10px 10px;
+  border-top: 1px solid var(--v4-line);
+}
+
+body[data-skin="v4"] .cle-ghost {
+  width: 100% !important;
+  height: 30px !important;
+  min-height: 0 !important;
+  border: 1px dashed var(--v4-line-2) !important;
+  border-radius: 8px !important;
+  background: transparent !important;
+  color: var(--v4-text-2) !important;
+  font-size: 12px !important;
+  box-shadow: none !important;
+}
+
+body[data-skin="v4"] .cle-ghost:hover {
+  border-color: var(--color-primary) !important;
+  color: var(--color-primary) !important;
+}
+
+/* ---- 预览 ---- */
+body[data-skin="v4"] .cle-pane-preview {
+  background:
+    radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--v4-text) 8%, transparent) 1px, transparent 0)
+    0 0 / 16px 16px;
+}
+
+body[data-skin="v4"] .cle-preview-bar {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px 8px;
+}
+
+body[data-skin="v4"] .cle-preview-title {
+  color: var(--v4-text-3);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+}
+
+body[data-skin="v4"] .cle-preview-note {
+  color: var(--v4-text-3);
+  font-size: 11px;
+  opacity: 0.8;
+}
+
+body[data-skin="v4"] .cle-canvas {
+  flex: 1 1 auto;
+  overflow: auto;
+  padding: 4px 24px 28px;
+}
+
+body[data-skin="v4"] .cle-drawer {
+  width: 552px;
+  max-width: 100%;
+  margin: 0 auto;
+  border: 1px solid var(--v4-line);
+  border-radius: 14px;
+  background: var(--bg-body);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.12);
+}
+
+body[data-skin="v4"] .cle-drawer-head {
+  padding: 14px 18px 10px;
+  border-bottom: 1px solid var(--v4-line);
+}
+
+body[data-skin="v4"] .cle-drawer-kicker {
+  display: block;
+  color: var(--v4-text-3);
+  font-size: 11px;
+}
+
+body[data-skin="v4"] .cle-drawer-title {
+  display: block;
+  margin-top: 2px;
+  color: var(--v4-text);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+body[data-skin="v4"] .cle-drawer-title.is-off {
+  color: var(--v4-text-3);
+  font-weight: 400;
+  font-style: italic;
+}
+
+body[data-skin="v4"] .cle-drawer-body {
+  padding: 14px 16px 18px;
+}
+
+body[data-skin="v4"] .cle-preview-card {
+  user-select: none;
+}
+
+body[data-skin="v4"] .cle-preview-card .rd-sec {
+  background: var(--v4-surface);
+}
+
+body[data-skin="v4"] .cle-preview-card .rd-fld {
+  position: relative;
+  cursor: grab;
+  border-radius: 8px;
+}
+
+body[data-skin="v4"] .cle-preview-card .rd-fld:hover {
+  box-shadow: 0 0 0 1px var(--v4-line-2);
+}
+
+body[data-skin="v4"] .cle-preview-card .rd-fld.is-selected {
+  box-shadow: 0 0 0 1.5px var(--color-primary);
+}
+
+body[data-skin="v4"] .cle-preview-card .rd-sec.is-selected {
+  border-color: color-mix(in srgb, var(--color-primary) 55%, var(--v4-line));
+}
+
+body[data-skin="v4"] .cle-preview-card .rd-sec.is-drop {
+  border-color: var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary) 6%, var(--v4-surface));
+}
+
+body[data-skin="v4"] .cle-preview-card .rd-fld.is-drop-before::before {
+  content: "";
+  position: absolute;
+  top: -5px;
+  left: 0;
+  right: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--color-primary);
+}
+
+body[data-skin="v4"] .cle-preview-card .rd-fld.is-dragging {
+  opacity: 0.4;
+}
+
+body[data-skin="v4"] .cle-preview-card .rd-fld.is-titled {
+  padding-top: 2px;
+}
+
+body[data-skin="v4"] .cle-titled-badge {
+  position: absolute;
+  top: -8px;
+  right: 2px;
+  padding: 1px 6px;
+  border: 1px solid var(--v4-line-2);
+  border-radius: 999px;
+  background: var(--bg-card);
+  color: var(--v4-text-3);
+  font-size: 10px;
+  line-height: 14px;
+  pointer-events: none;
+}
+
+/* ---- 属性面板 ---- */
+body[data-skin="v4"] .cle-inspect {
+  flex: 1 1 auto;
+  overflow: auto;
+  padding: 4px 14px 18px;
+}
+
+body[data-skin="v4"] .cle-sec {
+  padding: 2px 0 10px;
+}
+
+body[data-skin="v4"] .cle-sec + .cle-sec {
+  border-top: 1px solid var(--v4-line);
+  padding-top: 12px;
+}
+
+body[data-skin="v4"] .cle-sec-title {
+  margin-bottom: 8px;
+  color: var(--v4-text-3);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+}
+
+body[data-skin="v4"] .cle-field-name {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-bottom: 8px;
+  color: var(--v4-text);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+body[data-skin="v4"] .cle-field-type {
+  color: var(--v4-text-3);
+  font-size: 10.5px;
+  font-weight: 400;
+}
+
+body[data-skin="v4"] .cle-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 10px 0;
+}
+
+body[data-skin="v4"] .cle-row-label {
+  color: var(--v4-text-3);
+  font-size: 11px;
+}
+
+body[data-skin="v4"] .cle-inline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+body[data-skin="v4"] .cle-inline input[type="range"] {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 18px;
+  accent-color: var(--color-primary);
+}
+
+body[data-skin="v4"] .cle-inline input[type="number"] {
+  width: 52px !important;
+  height: 28px !important;
+  min-height: 0 !important;
+  padding: 0 6px !important;
+  border: 1px solid var(--v4-line) !important;
+  border-radius: 7px !important;
+  background: var(--v4-surface) !important;
+  color: var(--v4-text) !important;
+  font-size: 12px !important;
+  box-shadow: none !important;
+}
+
+body[data-skin="v4"] .cle-unit {
+  color: var(--v4-text-3);
+  font-size: 11px;
+}
+
+body[data-skin="v4"] .cle-seg {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+/* 7 档字号必须排成一行：右栏内容宽约 256px，flex + 内边距刚好把「28」挤到第二行。
+   改等分网格 + 去掉横向内边距，7 个数字各自居中。 */
+body[data-skin="v4"] .cle-presets {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+
+body[data-skin="v4"] .cle-presets .cle-chip {
+  padding: 0 !important;
+  font-variant-numeric: tabular-nums;
+}
+
+body[data-skin="v4"] .cle-chip {
+  height: 26px !important;
+  min-height: 0 !important;
+  padding: 0 9px !important;
+  border: 1px solid var(--v4-line-2) !important;
+  border-radius: 7px !important;
+  background: transparent !important;
+  color: var(--v4-text-2) !important;
+  box-shadow: none !important;
+  font-size: 11.5px !important;
+  line-height: 1 !important;
+}
+
+body[data-skin="v4"] .cle-chip:hover {
+  background: var(--v4-surface-2) !important;
+  color: var(--v4-text) !important;
+}
+
+body[data-skin="v4"] .cle-chip.is-on {
+  border-color: color-mix(in srgb, var(--color-primary) 55%, transparent) !important;
+  background: color-mix(in srgb, var(--color-primary) 13%, transparent) !important;
+  color: var(--color-primary) !important;
+  font-weight: 500 !important;
+}
+
+body[data-skin="v4"] .cle-input {
+  width: 100% !important;
+  height: 30px !important;
+  min-height: 0 !important;
+  padding: 0 8px !important;
+  border: 1px solid var(--v4-line) !important;
+  border-radius: 7px !important;
+  background: var(--v4-surface) !important;
+  color: var(--v4-text) !important;
+  font-size: 12.5px !important;
+  box-shadow: none !important;
+}
+
+body[data-skin="v4"] .cle-input:focus {
+  border-color: var(--color-primary) !important;
+}
+
+body[data-skin="v4"] .cle-switch {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 10px 0;
+  color: var(--v4-text-2);
+  font-size: 12px;
+  line-height: 1.45;
+  cursor: pointer;
+}
+
+body[data-skin="v4"] .cle-switch input {
+  margin-top: 2px;
+  accent-color: var(--color-primary);
+}
+
+body[data-skin="v4"] .cle-note {
+  display: block;
+  color: var(--v4-text-3);
+  font-size: 10.5px;
+  line-height: 1.45;
+}
+
+body[data-skin="v4"] .cle-actions {
+  display: flex;
+  gap: 6px;
+  margin: 8px 0;
+}
+
+body[data-skin="v4"] .cle-actions .cle-btn {
+  flex: 1 1 auto;
+  padding: 0 8px !important;
+}
+
+body[data-skin="v4"] .cle-tip {
+  margin: 10px 0 0;
+  padding: 8px 10px;
+  border: 1px solid var(--v4-line);
+  border-radius: 8px;
+  background: var(--v4-surface);
+  color: var(--v4-text-3);
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+body[data-skin="v4"] .cle-tip.is-warn {
+  border-color: color-mix(in srgb, var(--status-warning, #b45309) 40%, transparent);
+  background: color-mix(in srgb, var(--status-warning, #b45309) 8%, transparent);
+  color: var(--status-warning, #b45309);
+}
+
+body[data-skin="v4"] .cle-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 0 18px;
+  border-top: 1px solid var(--v4-line);
+}
+
+body[data-skin="v4"] .cle-hint {
+  color: var(--v4-text-3);
+  font-size: 11px;
+}
+
+body[data-skin="v4"] .cle-hint-key {
+  opacity: 0.8;
+}
+
+/* 窄窗口：三栏挤不下时，字段池收成 200、属性 250 */
+@media (max-width: 1100px) {
+  body[data-skin="v4"] .cle-body {
+    grid-template-columns: 200px minmax(0, 1fr) 250px;
+  }
+}
+
+/* ─────────────────────────────────────────────────────────────
+   撤销 / 重做（表格工具条 + 记录抽屉头部）
+   v3 的全局 button 规则是 !important 的隐形杀手，这里必须用
+   `button.undo-btn`（0,2,2）级别的选择器才压得住。
+   ───────────────────────────────────────────────────────────── */
+
+body[data-skin="v4"] .undo-set {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 1px;
+  border-radius: 8px;
+}
+
+/* ★ 必须 !important ★ v3 有 `body[data-ui="v3"] .sh-toolbar button{height:24px;padding:0 8px}`
+   而且是 !important 的；不盖住的话这几个按钮会被撑成 24×24 的方角块。 */
+body[data-skin="v4"] button.undo-btn,
+body[data-skin="v4"] button.undo-caret {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  height: 24px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 6px !important;
+  background: transparent !important;
+  color: var(--v4-text-2) !important;
+  box-shadow: none !important;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+body[data-skin="v4"] button.undo-btn {
+  width: 28px !important;
+}
+
+body[data-skin="v4"] button.undo-caret {
+  width: 14px !important;
+}
+
+body[data-skin="v4"] button.undo-btn .wr-icon {
+  width: 15px;
+  height: 15px;
+  stroke-width: 1.7;
+}
+
+body[data-skin="v4"] button.undo-caret .undo-caret-icon {
+  width: 12px;
+  height: 12px;
+  opacity: 0.75;
+}
+
+body[data-skin="v4"] button.undo-btn:hover:not(:disabled),
+body[data-skin="v4"] button.undo-caret:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--color-text) 8%, transparent);
+  color: var(--v4-text);
+}
+
+body[data-skin="v4"] button.undo-btn:active:not(:disabled) {
+  background: color-mix(in srgb, var(--color-text) 14%, transparent);
+}
+
+body[data-skin="v4"] button.undo-btn:disabled,
+body[data-skin="v4"] button.undo-caret:disabled {
+  color: var(--v4-text-3);
+  /* 44% 的色阶再乘 0.45 就只剩 20%，等于没有 —— 禁用也要看得见图标在哪 */
+  opacity: 0.7;
+  cursor: default;
+}
+
+/* 抽屉头部那组：小一号，贴着关闭按钮 */
+body[data-skin="v4"] .rd-undo {
+  display: inline-flex;
+  align-items: center;
+  margin-right: 4px;
+}
+
+body[data-skin="v4"] .rd-undo button.undo-btn {
+  width: 26px !important;
+  height: 24px !important;
+}
+
+body[data-skin="v4"] .rd-undo button.undo-btn .wr-icon {
+  width: 15px;
+  height: 15px;
+}
+
+/* 抽屉头部那组要和关闭按钮之间留出呼吸，否则两个图标挤在 X 边上 */
+body[data-skin="v4"] .rd-undo {
+  gap: 1px;
+  margin-right: 8px;
+}
+
+/* 历史下拉 */
+body[data-skin="v4"] .sh-pop.undo-hist {
+  min-width: 236px;
+  max-width: 320px;
+  padding: 5px;
+}
+
+body[data-skin="v4"] .undo-hist-head {
+  padding: 5px 8px 6px;
+  color: var(--v4-text-3);
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+}
+
+body[data-skin="v4"] button.undo-hist-item {
+  display: flex !important;
+  align-items: center !important;
+  gap: 8px;
+  width: 100% !important;
+  min-height: 0 !important;
+  height: auto !important;
+  padding: 6px 8px !important;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--v4-text);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+}
+
+body[data-skin="v4"] button.undo-hist-item:hover {
+  background: color-mix(in srgb, var(--color-primary) 12%, transparent);
+  color: var(--color-primary);
+}
+
+body[data-skin="v4"] .undo-hist-label {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+body[data-skin="v4"] .undo-hist-merged {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-text) 9%, transparent);
+  color: var(--v4-text-2);
+  font-size: 10px;
+}
+
+body[data-skin="v4"] .undo-hist-more {
+  padding: 6px 8px 3px;
+  color: var(--v4-text-3);
+  font-size: 10.5px;
+}
+
+/* 卡片格子键盘焦点：和「选中」区分开 —— 选中有底色，焦点是一圈描边 */
+body[data-skin="v4"] .rd-fld-cell:focus {
+  outline: none;
+}
+
+body[data-skin="v4"] .rd-fld-cell:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--color-primary) 70%, transparent);
+  outline-offset: 1px;
+  background: color-mix(in srgb, var(--color-primary) 5%, transparent);
+}
+
+/* ==================================================================
+   卡片里的就地编辑（2026-12-11）
+   ------------------------------------------------------------------
+   Sir 报：卡片里点开一格编辑，文字跟静态态不是一套布局 —— 换行点提前两个字。
+
+   量出来的差是**宽度**：编辑器可用宽度 529，静态 549，正好少 20px。
+   编辑器那套尺码是给旧抽屉写的（v5:2877 的 `.sh-detail-cell .ft-inline-input`：
+   padding/margin 8px 10px），而卡片的格子内边距是 3px 7px；v5 又给了
+   `max-width: 100%`，把负 margin 撑出来的那 14px 全扣回去，只剩
+   「100% − 2 × padding」= 文字窄 20px。
+
+   口径统一成「文字宽 = 格子文字宽」：padding 用卡片自己的尺码（变量），
+   宽度把 padding 补回来。字号 / 行高不在这里写 —— 编辑器会从静态块量一份
+   内联 `!important` 抄给自己（fieldTypes.js#openTextEditor），写死反而被它盖掉。
+
+   顺带修描边：卡片格子带 .sh-cell，会吃到表格那条 `.sh-cell.ft-cell-editing`
+   （2px 主色内描边 + 直角半径 0）。在卡片里那是「格子里塞了个表格单元」，
+   跟旁边 7px 圆角的块不是一家人。这里换回卡片自己的框：7px 圆角 + 亮一档的底。
+   ================================================================== */
+body[data-skin="v4"] .rd-fld-cell {
+  --rd-cell-pad-y: 3px;
+  --rd-cell-pad-x: 7px;
+}
+
+body[data-skin="v4"] .rd-fields .rd-fld-cell .ft-inline-input {
+  margin: calc(-1 * var(--rd-cell-pad-y, 3px)) calc(-1 * var(--rd-cell-pad-x, 7px)) !important;
+  padding: var(--rd-cell-pad-y, 3px) var(--rd-cell-pad-x, 7px) !important;
+  width: calc(100% + 2 * var(--rd-cell-pad-x, 7px)) !important;
+  max-width: none !important;
+  min-width: 0 !important;
+}
+
+/* 编辑态的框：卡片语义（圆角 + 升一档的底），不是表格那圈硬描边 */
+body[data-skin="v4"] .rd-fields .rd-fld-cell.ft-cell-editing {
+  border-color: transparent !important;
+  border-radius: 7px !important;
+  background: var(--v4-surface-2) !important;
+  box-shadow: inset 0 0 0 2px var(--color-primary) !important;
+}
+
+/* ==================================================================
+   卡片里的多图：全展开，不折叠（2026-12-11 两版定案）
+   ------------------------------------------------------------------
+   第一版是照抄表格的语义（只显示第一张 + 右上「+N」），Sir 一句话点破：
+   **卡片是看详情的地方，把能看见的图藏起来是反的。**
+
+   表格折叠是因为格子窄、行高就是成本；卡片一格 565px，一排能摆 6 张 84×56，
+   所以这里：换行排列、全部显示、不画「+N」。表格那边仍旧折叠（那道逻辑写在
+   `.sh-table .sh-cell` 作用域里，跟这里不冲突）。
+
+   注意 `.ft-att-group` 必须 display:flex + flex-wrap —— 用 inline-flex 不会换行，
+   图多时会横着挤成一串。
+   ================================================================== */
+body[data-skin="v4"] .rd-fields .rd-fld-cell .ft-att-group {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  align-items: flex-start !important;
+  gap: 6px !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  height: auto !important;
+}
+
+/* 折叠图在卡片里要现形：`display:none` 只属于表格那一套折叠 */
+body[data-skin="v4"] .rd-fields .rd-fld-cell .ft-att-group.is-multi .ft-att-thumb.is-folded {
+  display: block !important;
+}
+
+/* 卡片不显示「+N」：图全都在，计数没有意义 */
+body[data-skin="v4"] .rd-fields .rd-fld-cell .ft-att-group .ft-att-more {
+  display: none !important;
+}
+
+/* 卡片里的文件胶囊：和图片同一个道理，全部铺开，不折叠、不画计数 */
+body[data-skin="v4"] .rd-fields .rd-fld-cell .ft-file-list {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  gap: 6px !important;
+  width: 100% !important;
+  max-width: 100% !important;
+}
+
+body[data-skin="v4"] .rd-fields .rd-fld-cell .ft-file-chip.is-folded {
+  display: inline-flex !important;
+}
+
+body[data-skin="v4"] .rd-fields .rd-fld-cell .ft-file-list.is-multi > .ft-att-more {
+  display: none !important;
+}
+
+/* ==================================================================
+   附件在卡片里的排布（2026-12-11 补）
+   ------------------------------------------------------------------
+   一格可能有**两个容器**：图组 + 文件组（首位是图时文件组也有货，反之亦然）。
+   格子本身是 flex 行，不换行就会把两组合并成一条，文件胶囊被拉成一整条横杠。
+   所以：允许换行 + 顶端对齐。
+   ================================================================== */
+body[data-skin="v4"] .rd-fields .rd-fld-cell {
+  flex-wrap: wrap !important;
+  align-items: flex-start !important;
+}
+
+/* 卡片里的缩略图定尺寸 + contain：详情场景下这张图是给人认的，不是给人看的。
+   不加这条会被旧层的 96×60 或 `width:100%` 抢走，图要么变小、要么铺满整格。 */
+body[data-skin="v4"] .rd-fields .rd-fld-cell img.ft-att-thumb {
+  width: 84px !important;
+  height: 56px !important;
+  max-width: 84px !important;
+  max-height: 56px !important;
+  flex: 0 0 auto !important;
+  object-fit: contain !important;
+  border-radius: 6px !important;
+}
+
+/* 文件胶囊只占内容宽度：表格里 `flex:1 1 0` 是给「整格只有一个文件」用的，
+   卡片里图组在旁边，撑满会拉出一条空横条，文件名跑到中间去。 */
+body[data-skin="v4"] .rd-fields .rd-fld-cell .ft-file-chip {
+  flex: 0 1 auto !important;
+  max-width: 100% !important;
+}
+
+/* 卡片里的文件胶囊：表格那套边框/底色全写在 `.sh-table .sh-cell` 作用域里，
+   卡片一根都沾不到 —— 不补这段，文件在详情里就是一行没有边框的纯文本，
+   用户分不清「这是附件」还是「这是字段值」。 */
+body[data-skin="v4"] .rd-fields .rd-fld-cell .ft-file-chip {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 5px !important;
+  padding: 2px 9px !important;
+  border: 1px solid var(--v4-line) !important;
+  border-radius: 999px !important;
+  background: var(--v4-surface-2, var(--overlay-light)) !important;
+  color: var(--v4-text) !important;
+  line-height: 18px !important;
+  cursor: pointer !important;
+}
+
+body[data-skin="v4"] .rd-fields .rd-fld-cell .ft-file-chip:hover {
+  border-color: color-mix(in srgb, var(--color-primary) 45%, transparent) !important;
+  color: var(--color-primary) !important;
+}
+
+body[data-skin="v4"] .rd-fields .rd-fld-cell .ft-file-chip .wr-icon {
+  width: 12px !important;
+  height: 12px !important;
+  flex: none !important;
+}
+
+body[data-skin="v4"] .rd-fields .rd-fld-cell .ft-file-name {
+  min-width: 0 !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  white-space: nowrap !important;
+}
+
+/* =====================================================================
+   看板板块（「看板」）：列表页 → 看板详情 → 配置面板
+   ---------------------------------------------------------------------
+   结构（index.html）：
+     #subview-boards.bh-view
+       #bh-library.lib-page     复用表库/画布库的 .lib-* 列表样式
+       #bh-detail > #bh-board   详情壳，形态由 boardTypes 注册表画
+   详情页是整屏看板：自己管滚动（列横向滚、列内纵向滚），所以把 subview
+   的内边距清零、撑满高度，和 #subview-table 同一套处理方式。
+   ===================================================================== */
+
+body[data-skin="v4"] #workspace-view .main-content > .subview#subview-boards {
+  display: flex;
+  flex-direction: column;
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
+body[data-skin="v4"] #subview-boards > #bh-library.lib-page {
+  flex: 1 1 auto;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: none !important;
+  margin: 0 !important;
+  padding: 30px 34px 48px !important;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+body[data-skin="v4"] #bh-detail.bh-detail {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  width: 100%;
+}
+
+body[data-skin="v4"] #bh-board.bh-board {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  width: 100%;
+}
+
+body[data-skin="v4"] .bk-root {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  width: 100%;
+}
+
+/* ---- 顶栏 ---- */
+body[data-skin="v4"] .bh-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 26px;
+  border-bottom: 1px solid var(--v4-line);
+  background: var(--v4-surface);
+}
+
+body[data-skin="v4"] .bh-back {
+  flex: 0 0 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--v4-text-3);
+  cursor: pointer;
+}
+
+body[data-skin="v4"] .bh-back:hover {
+  background: var(--v4-surface-2);
+  color: var(--v4-text);
+}
+
+body[data-skin="v4"] .bh-back .wr-icon {
+  width: 15px;
+  height: 15px;
+  transform: rotate(180deg);
+}
+
+body[data-skin="v4"] .bh-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--v4-text);
+  font-family: var(--v4-serif);
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: .015em;
+}
+
+body[data-skin="v4"] .bh-badge {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border: 1px solid var(--v4-line-2);
+  border-radius: 5px;
+  color: var(--v4-text-3);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.6;
+}
+
+body[data-skin="v4"] .bh-count {
+  flex: 0 0 auto;
+  color: var(--v4-text-3);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+body[data-skin="v4"] .bh-spacer {
+  flex: 1 1 auto;
+}
+
+body[data-skin="v4"] .bh-search {
+  flex: 0 1 220px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--v4-line);
+  border-radius: 8px;
+  background: var(--v4-surface-2);
+  color: var(--v4-text);
+  font-family: var(--v4-sans);
+  font-size: 12.5px;
+  outline: none;
+}
+
+body[data-skin="v4"] .bh-search:focus {
+  border-color: var(--v4-line-2);
+  background: var(--v4-surface);
+}
+
+body[data-skin="v4"] .bh-search::placeholder {
+  color: var(--v4-text-3);
+}
+
+body[data-skin="v4"] .bh-btn {
+  flex: 0 0 auto;
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--v4-line);
+  border-radius: 8px;
+  background: var(--v4-surface);
+  color: var(--v4-text-2);
+  font-family: var(--v4-sans);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: border-color .12s ease, color .12s ease, background .12s ease;
+}
+
+body[data-skin="v4"] .bh-btn:hover {
+  border-color: var(--v4-line-2);
+  background: var(--v4-surface-2);
+  color: var(--v4-text);
+}
+
+/* ---- 来源筛选条 ---- */
+body[data-skin="v4"] .bh-srcbar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 9px 26px;
+  border-bottom: 1px solid var(--v4-line);
+  background: color-mix(in srgb, var(--v4-surface) 70%, transparent);
+}
+
+body[data-skin="v4"] .bh-srcchip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--v4-text-3);
+  font-family: var(--v4-sans);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+body[data-skin="v4"] .bh-srcchip:hover {
+  color: var(--v4-text);
+  background: var(--v4-surface-2);
+}
+
+body[data-skin="v4"] .bh-srcchip.is-on {
+  border-color: var(--v4-line-2);
+  background: var(--v4-surface-2);
+  color: var(--v4-text);
+}
+
+body[data-skin="v4"] .bh-srcdot {
+  display: inline-block;
+  flex: 0 0 7px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+/* ---- 列区 ---- */
+body[data-skin="v4"] .bh-cols-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px 26px 26px;
+  box-sizing: border-box;
+}
+
+body[data-skin="v4"] .bk-cols {
+  align-items: flex-start !important;
+  width: max-content;
+  min-width: 100%;
+  box-sizing: border-box;
+}
+
+body[data-skin="v4"] .bk-col {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 190px);
+  box-sizing: border-box;
+}
+
+body[data-skin="v4"] .bk-col.is-unfiled {
+  opacity: .78;
+}
+
+body[data-skin="v4"] .bk-drop {
+  flex: 1 1 auto;
+  min-height: 60px;
+  max-height: 100%;
+  overflow-y: auto;
+  padding: 2px;
+  box-sizing: border-box;
+}
+
+body[data-skin="v4"] .bk-card {
+  position: relative;
+  flex: 0 0 auto;
+  padding: 8px 10px 8px 14px !important;
+}
+
+body[data-skin="v4"] .bk-strip {
+  position: absolute;
+  left: 0;
+  top: 7px;
+  bottom: 7px;
+  width: 3px;
+  border-radius: 2px;
+}
+
+body[data-skin="v4"] .bk-card-title {
+  color: var(--v4-text);
+  font-size: 12.5px;
+  line-height: 1.45;
+  word-break: break-word;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+body[data-skin="v4"] .bk-card[data-bk-card] {
+  cursor: pointer;
+}
+
+body[data-skin="v4"] .bk-card.is-dragging {
+  cursor: grabbing;
+}
+
+body[data-skin="v4"] .bk-add {
+  flex: 0 0 auto;
+  width: 100%;
+}
+
+body[data-skin="v4"] .bk-ghost {
+  opacity: .92;
+  pointer-events: none;
+  z-index: 3000 !important;
+}
+
+body[data-skin="v4"] .bk-empty {
+  margin: 56px auto !important;
+}
+
+body[data-skin="v4"] .bh-empty-btn {
+  margin-top: 16px;
+}
+
+/* ---- 配置面板（弹窗内） ---- */
+body[data-skin="v4"] .bh-cfg {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  max-height: 62vh;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+body[data-skin="v4"] .bh-cfg-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+body[data-skin="v4"] .bh-cfg-h {
+  margin: 0;
+  color: var(--v4-text);
+  font-family: var(--v4-sans);
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: .02em;
+}
+
+body[data-skin="v4"] .bh-cfg-hint {
+  margin: 0;
+  color: var(--v4-text-3);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+body[data-skin="v4"] .bh-cfg-error {
+  padding: 7px 10px;
+  border: 1px solid color-mix(in srgb, #e5484d 45%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, #e5484d 10%, transparent);
+  color: #e5484d;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+body[data-skin="v4"] .bh-cfg-src {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--v4-line);
+  border-radius: 10px;
+  background: var(--v4-surface-2);
+}
+
+body[data-skin="v4"] .bh-cfg-src-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+body[data-skin="v4"] .bh-cfg-srcno {
+  flex: 0 0 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--v4-surface-3, var(--v4-surface));
+  color: var(--v4-text-3);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+body[data-skin="v4"] .bh-cfg-src-head .sh-select {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+body[data-skin="v4"] .bh-iconbtn {
+  flex: 0 0 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--v4-text-3);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+body[data-skin="v4"] .bh-iconbtn:hover {
+  background: var(--v4-surface-3, var(--v4-surface));
+  color: #e5484d;
+}
+
+body[data-skin="v4"] .bh-cfg-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+body[data-skin="v4"] .bh-cfg-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+body[data-skin="v4"] .bh-cfg-field > span {
+  color: var(--v4-text-3);
+  font-size: 11px;
+}
+
+body[data-skin="v4"] .bh-cfg-field .sh-select {
+  width: 100%;
+  min-width: 0;
+}
+
+body[data-skin="v4"] .bh-cfg-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+
+body[data-skin="v4"] .bh-cfg-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--v4-text-2);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+body[data-skin="v4"] .bh-cfg-map {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 4px;
+  border-top: 1px dashed var(--v4-line);
+}
+
+body[data-skin="v4"] .bh-cfg-maprow {
+  display: grid;
+  grid-template-columns: minmax(60px, 1fr) 16px 160px;
+  align-items: center;
+  gap: 6px;
+}
+
+body[data-skin="v4"] .bh-cfg-opt {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--v4-text-2);
+  font-size: 12px;
+}
+
+body[data-skin="v4"] .bh-cfg-arrow {
+  color: var(--v4-text-3);
+  font-size: 11px;
+  text-align: center;
+}
+
+body[data-skin="v4"] .bh-cfg-colrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+body[data-skin="v4"] .bh-cfg-colrow .bh-cfg-color {
+  flex: 0 0 84px;
+  width: 84px;
+}
+
+body[data-skin="v4"] .bh-cfg-colrow .sh-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* ---- 列表 ⋯ 菜单 / 新建选源菜单（复用 .lib-menu，补标题与色点） ---- */
+body[data-skin="v4"] .lib-menu.bh-menu button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+body[data-skin="v4"] .lib-menu .bh-menu-title {
+  padding: 5px 10px 4px;
+  color: var(--v4-text-3);
+  font-size: 11px;
+}

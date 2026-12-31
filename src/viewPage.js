@@ -204,8 +204,7 @@ function editCellInDrawer(field, cellEl, row, ctx) {
   });
 }
 
-function openCard(row, ctx) {
-  const list = ctx.fields.filter(field => field.key);
+function openCard(row, ctx) {  const list = ctx.fields.filter(field => field.key);
   // 大标题取哪一列：和卡片 / 画廊 / 日历用的是同一个 config.titleField。
   // 不传的话抽屉会自己挑「第一个 text 字段」，于是卡片上写着 A、抽屉里改的却是 B。
   const titleKey = String(ctx.view?.config?.titleField || '').trim();
@@ -213,8 +212,13 @@ function openCard(row, ctx) {
     row,
     fields: list,
     titleField: titleKey || undefined,
-    // 槽位②③：日历把自己的 dateField 当「时间」，content 列当「内容」。
-    // 不传就是空 —— 抽屉退回「记录正文 + 不出头部时间行」的老样子。
+    // 卡片布局是**表级**一份，和表格视图共用同一个键：
+    // 预置表全应用一份 `preset`，自建表按 id 各一份。不传就会全写到 preset 上。
+    layoutKey: ctx.table?.kind === 'preset' ? 'preset' : `sheet:${ctx.table?.id ?? ''}`,
+    tableLabel: ctx.table?.name || '',
+    // 槽位②③：日历把自己的 dateField / bodyField 传进来。
+    // 卡片改版后头部不再有独立的「时间」行 —— 时间列作为普通一块进卡片，
+    // 这两项只留给旧版式兜底（值不会丢，位置由卡片布局决定）。
     slotDate: String(ctx.view?.config?.dateField || '').trim() || undefined,
     slotBody: String(ctx.view?.config?.bodyField || '').trim() || undefined,
     subtitle: ctx.table?.name || '',
@@ -265,6 +269,26 @@ function openCard(row, ctx) {
     onClose: () => {
       void ctx.refresh?.();
     },
+  });
+}
+
+/**
+ * 从别处（看板板块）打开某张表的某一行 —— 复用和卡片 / 看板 / 日历同一条抽屉路径。
+ *
+ * 为什么不直接调 openRowDrawer：这里还要挂「字段格可编辑」「关掉后刷新」，
+ * 而且标题列（titleField）由调用方决定（看板源的映射，不是某个视图的 config）。
+ * 抄一遍那段接线迟早漂移（附件 / 插槽 / 换标题列），所以只导出一个入口。
+ */
+export function openRowCard({ table, fields, row, titleField = '', saveRow, onChanged, refresh }) {
+  if (!table || !row || !Array.isArray(fields)) return;
+  openCard(row, {
+    table,
+    fields,
+    rows: [row],
+    view: { config: { titleField: String(titleField || '') } },
+    saveRow,
+    onChanged,
+    refresh,
   });
 }
 

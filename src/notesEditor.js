@@ -24,8 +24,13 @@ import {
   getPreferredEditor,
   openInExternalEditor
 } from './externalEditor.js';
+import { registerDirtySource } from './saveGuard.js';
 
 const AUTOSAVE_DELAY = 1200;
+
+// 索引同步排队：一次保存可能触发多次 refreshNotesCache（保存成功、列表重读），
+// 并发跑增量同步会互相读旧表再写新值；串成一条链，最后落库的永远是最新快照。
+let indexSyncQueue = Promise.resolve();
 
 /** 索引同步失败只降级不报错，但要留下可排查的痕迹。 */
 function warnIndexFailure(error) {
@@ -48,6 +53,8 @@ const state = {
   renderSeq: 0,
   /** 防止 Ctrl+S 与自动保存并发写同一文件 */
   saving: false,
+  /** 正在进行的保存（并发调用先等它结束，再判断还要不要写） */
+  savingPromise: null,
   /** 外部编辑器信息 */
   externalEditor: null,
   /** 是否已绑定 DOM 事件 */
@@ -538,6 +545,10 @@ function setEditorVisible(visible) {
 
 /** 把 doc 载入编辑器界面。 */
 function loadIntoEditor(doc) {
+  if (state.saveTimer) {
+    clearTimeout(state.saveTimer);
+    state.saveTimer = null;
+  }
   state.doc = doc;
   state.draft = doc?.content ?? '';
   state.dirty = false;
@@ -726,7 +737,16 @@ function registerNoteDeleteUndo(snapshot) {
  */
 export async function saveCurrentNote(options = {}) {
   if (!state.doc) return false;
-  if (state.saving) return false;
+  // 上一轮还在写：等它结束再判断。防止「保存期间又改了字」的第二次保存
+  // 直接撞上 `saving` 被当成「没保存」返回；也避免同一文件被并发覆盖。
+  if (state.savingPromise) {
+    try {
+      await state.savingPromise;
+    } catch (error) {
+      /* 上一轮失败：本轮继续尝试 */
+    }
+  }
+  if (!state.doc) return false;
 
   const content = els.source?.value ?? '';
   const titleFromInput = els.titleInput?.value.trim() || '';
@@ -741,73 +761,92 @@ export async function saveCurrentNote(options = {}) {
   state.saving = true;
   if (!options.silent) setStatus('保存中...');
 
-  // 换分类会让文件换目录，撤销要靠「写回旧分类」—— 先把改之前的分类记下来
-  const metaBefore = state.doc
-    ? { tag: state.doc.tag || '', sub_tag: state.doc.sub_tag || '' }
-    : null;
+  const task = (async () => {
+    // 换分类会让文件换目录，撤销要靠「写回旧分类」—— 先把改之前的分类记下来
+    const metaBefore = state.doc
+      ? { tag: state.doc.tag || '', sub_tag: state.doc.sub_tag || '' }
+      : null;
 
-  try {
-    const payload = {
-      id: state.doc.id,
-      title,
-      content,
-      note_type: els.typeSelect?.value || state.doc.note_type || 'idea',
-      status: state.doc.status || 'usable',
-      tag: els.tagSelect?.value || '',
-      sub_tag: els.subTagSelect?.value || '',
-      created_at: state.doc.created_at || nowString(),
-      updated_at: nowString(),
-      rel_path: state.doc.rel_path || '',
-      // ⚠️ 不变式 1（design-v1.2 §2.5）：notes_write 是**整份覆盖** front-matter。
-      // 漏传 record_ids 等于每次自动保存都把关联清空，而且零报错。
-      // 清空关联的唯一入口是 setNoteRecords(rel, [])，不是漏传。
-      record_ids: normalizeRecordIds(state.doc.record_ids)
-    };
+    try {
+      const payload = {
+        id: state.doc.id,
+        title,
+        content,
+        note_type: els.typeSelect?.value || state.doc.note_type || 'idea',
+        status: state.doc.status || 'usable',
+        tag: els.tagSelect?.value || '',
+        sub_tag: els.subTagSelect?.value || '',
+        created_at: state.doc.created_at || nowString(),
+        updated_at: nowString(),
+        rel_path: state.doc.rel_path || '',
+        // ⚠️ 不变式 1（design-v1.2 §2.5）：notes_write 是**整份覆盖** front-matter。
+        // 漏传 record_ids 等于每次自动保存都把关联清空，而且零报错。
+        // 清空关联的唯一入口是 setNoteRecords(rel, [])，不是漏传。
+        record_ids: normalizeRecordIds(state.doc.record_ids)
+      };
 
-    const saved = await writeNote(payload);
-    if (!saved) throw new Error('后端未返回保存结果');
+      const saved = await writeNote(payload);
+      if (!saved) throw new Error('后端未返回保存结果');
 
-    // 分类变化会让文件换目录、标题变化会换文件名，重新载入以拿到最终路径
-    state.doc = saved;
-    state.draft = saved.content;
-    state.dirty = false;
+      // 写盘期间用户可能又敲了字 / 改了标题：只在输入还是写盘前那一份时
+      // 才清 dirty，否则标记仍未保存并重新排一次自动保存（否则新敲的字会留在
+      // 「已保存」假象里，关窗守卫也以为干净，直接丢）。
+      const currentContent = els.source?.value ?? '';
+      const currentTitleFromInput = els.titleInput?.value.trim() || '';
+      const changedDuringSave = currentContent !== content || currentTitleFromInput !== titleFromInput;
 
-    if (els.titleInput && saved.title !== els.titleInput.value) {
-      els.titleInput.value = saved.title;
+      // 分类变化会让文件换目录、标题变化会换文件名，重新载入以拿到最终路径
+      state.doc = saved;
+      if (changedDuringSave) {
+        state.dirty = true;
+        scheduleAutosave();
+      } else {
+        state.draft = saved.content;
+        state.dirty = false;
+      }
+
+      // 不覆盖用户在写盘期间刚敲进去的标题
+      if (els.titleInput && currentTitleFromInput === titleFromInput && saved.title !== els.titleInput.value) {
+        els.titleInput.value = saved.title;
+      }
+
+      setStatus(changedDuringSave ? '有新的改动未保存' : `已保存 ${saved.updated_at.substring(11, 16)}`);
+      void refreshLinkRow();
+      updateDocFoot();
+
+      // 只在分类真的变了时才登记：正文输入交给 textarea 原生撤销（见上方注释）
+      const metaAfter = { tag: saved.tag || '', sub_tag: saved.sub_tag || '' };
+      if (metaBefore && (metaBefore.tag !== metaAfter.tag || metaBefore.sub_tag !== metaAfter.sub_tag)) {
+        registerNoteMetaUndo({
+          id: saved.id,
+          relPath: saved.rel_path,
+          title: saved.title,
+          created_at: saved.created_at,
+          // 撤销时这篇笔记可能没开着，note_type / status 必须一起带上：
+          // 缺省会落回 'idea' / 'usable'，等于顺手把用户设定的类型也改了
+          note_type: saved.note_type,
+          status: saved.status,
+          record_ids: saved.record_ids || [],
+          content: saved.content,
+          before: metaBefore,
+          after: metaAfter
+        });
+      }
+
+      await refreshNotesCache({ keepSelection: true });
+      return true;
+    } catch (error) {
+      console.error('保存笔记失败:', error);
+      setStatus(`保存失败：${error.message || error}`, 'error');
+      return false;
+    } finally {
+      state.saving = false;
+      state.savingPromise = null;
     }
+  })();
 
-    setStatus(`已保存 ${saved.updated_at.substring(11, 16)}`);
-    void refreshLinkRow();
-    updateDocFoot();
-
-    // 只在分类真的变了时才登记：正文输入交给 textarea 原生撤销（见上方注释）
-    const metaAfter = { tag: saved.tag || '', sub_tag: saved.sub_tag || '' };
-    if (metaBefore && (metaBefore.tag !== metaAfter.tag || metaBefore.sub_tag !== metaAfter.sub_tag)) {
-      registerNoteMetaUndo({
-        id: saved.id,
-        relPath: saved.rel_path,
-        title: saved.title,
-        created_at: saved.created_at,
-        // 撤销时这篇笔记可能没开着，note_type / status 必须一起带上：
-        // 缺省会落回 'idea' / 'usable'，等于顺手把用户设定的类型也改了
-        note_type: saved.note_type,
-        status: saved.status,
-        record_ids: saved.record_ids || [],
-        content: saved.content,
-        before: metaBefore,
-        after: metaAfter
-      });
-    }
-
-    await refreshNotesCache({ keepSelection: true });
-    return true;
-  } catch (error) {
-    console.error('保存笔记失败:', error);
-    setStatus(`保存失败：${error.message || error}`, 'error');
-    return false;
-  } finally {
-    state.saving = false;
-  }
+  state.savingPromise = task;
+  return task;
 }
 
 function scheduleAutosave() {
@@ -873,15 +912,19 @@ export async function deleteCurrentNote() {
  */
 export async function refreshNotesCache(options = {}) {
   const { listNotes, syncNoteIndex } = await import('./notesStore.js');
-  const { dbExecute } = await import('./data.js');
+  const { dbQuery, dbExecute } = await import('./data.js');
 
   notesCache = await listNotes();
 
   // 索引同步是锦上添花，失败不影响主流程，但必须留下痕迹，
   // 否则「列表能看到笔记、搜索却查不到」这类问题无从排查。
-  syncNoteIndex(notesCache, dbExecute).catch(error => {
-    warnIndexFailure(error);
-  });
+  // 排队执行，避免两次保存并发同步时互相用旧快照覆盖。
+  const snapshot = notesCache.slice();
+  indexSyncQueue = indexSyncQueue
+    .then(() => syncNoteIndex(snapshot, dbExecute, dbQuery))
+    .catch(error => {
+      warnIndexFailure(error);
+    });
 
   if (options.keepSelection && state.doc?.rel_path) {
     // 保存后路径可能变了，按标题找回当前这篇
@@ -1213,7 +1256,19 @@ export async function flushBeforeLeave() {
     clearTimeout(state.saveTimer);
     state.saveTimer = null;
   }
-  if (state.dirty) {
-    await saveCurrentNote({ silent: true });
-  }
+  if (!state.dirty) return;
+  await saveCurrentNote({ silent: true });
+  // 保存期间又敲了字：再补一次（saveCurrentNote 内部会等上一轮结束）
+  if (state.dirty) await saveCurrentNote({ silent: true });
 }
+
+// 笔记自动保存有 1.2 秒防抖：这段时间内直接关窗口，以前关窗守卫不知道笔记还有改动，
+// 窗口会直接退掉把最后敲的几行丢掉。登记到全局守卫，关窗三选一里能问、能等它存完。
+registerDirtySource({
+  name: 'notes',
+  hasPending: () => state.dirty,
+  save: () => saveCurrentNote({ silent: true }),
+  describe: () => (state.doc && state.dirty
+    ? `笔记「${state.doc.title || '未命名'}」还有改动没保存`
+    : ''),
+});

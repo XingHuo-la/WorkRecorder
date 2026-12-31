@@ -285,5 +285,47 @@ console.log('\n[8] syncNoteIndex：note_record 多值 + note_index.record_id 只
   );
 }
 
+console.log('\n[9] syncNoteIndex 增量：只写变化的笔记，清理残留');
+{
+  const execs = [];
+  const fakeExecute = async (sql, params = []) => {
+    execs.push({ sql, params });
+    return 1;
+  };
+  const fakeQuery = async sql => {
+    if (sql.includes('FROM note_record')) return [
+      { rel_path: '工作/甲.md', record_id: 12 },
+      { rel_path: '工作/丙.md', record_id: 99 },
+    ];
+    return [
+      { rel_path: '工作/甲.md', title: '甲', note_type: 'idea', status: 'usable', tag: '', sub_tag: '', record_id: 12, created_at: '', updated_at: '' },
+      { rel_path: '工作/乙.md', title: '旧标题', note_type: 'idea', status: 'usable', tag: '', sub_tag: '', record_id: null, created_at: '', updated_at: '' },
+      { rel_path: '工作/丙.md', title: '丙', note_type: 'idea', status: 'usable', tag: '', sub_tag: '', record_id: 99, created_at: '', updated_at: '' },
+    ];
+  };
+
+  await syncNoteIndex(
+    [
+      { rel_path: '工作/甲.md', title: '甲', record_ids: [12, 13] },
+      { rel_path: '工作/乙.md', title: '新标题', record_ids: [] },
+    ],
+    fakeExecute,
+    fakeQuery
+  );
+
+  const indexUpserts = execs.filter(e => e.sql.includes('INSERT OR REPLACE INTO note_index'));
+  check('没变的甲不重写 note_index', indexUpserts.every(e => e.params[0] !== '工作/甲.md'), JSON.stringify(indexUpserts.map(e => e.params[0])));
+  check('改标题的乙写一次', indexUpserts.length === 1 && indexUpserts[0].params[0] === '工作/乙.md', JSON.stringify(indexUpserts.map(e => e.params[0])));
+  const linkDeletes = execs.filter(e => e.sql.includes('DELETE FROM note_record WHERE rel_path = ?')).map(e => e.params[0]);
+  check('关联变了的甲清理 note_record', linkDeletes.includes('工作/甲.md'), JSON.stringify(linkDeletes));
+  const staleLink = execs.filter(e => e.sql.includes('DELETE FROM note_record WHERE rel_path IN'));
+  check('被删掉的丙从 note_record 清理', staleLink.length === 1 && JSON.stringify(staleLink[0].params) === JSON.stringify(['工作/丙.md']), JSON.stringify(staleLink.map(e => e.params)));
+  const linkInserts = execs.filter(e => e.sql.includes('INSERT OR IGNORE INTO note_record'));
+  check('甲的新关联 [12,13] 重新写入', linkInserts.length === 1 && linkInserts[0].params[0] === '工作/甲.md' && JSON.stringify(linkInserts[0].params) === JSON.stringify(['工作/甲.md', 12, '工作/甲.md', 13]), JSON.stringify(linkInserts.map(e => e.params)));
+  const staleIndex = execs.filter(e => e.sql.includes('DELETE FROM note_index WHERE rel_path IN'));
+  check('磁盘上不存在的丙从 note_index 删除', staleIndex.length === 1 && JSON.stringify(staleIndex[0].params) === JSON.stringify(['工作/丙.md']), JSON.stringify(staleIndex.map(e => e.params)));
+  check('增量路径不做全表 DELETE', !execs.some(e => /^DELETE FROM note_index$/i.test(e.sql.trim())) && !execs.some(e => /^DELETE FROM note_record$/i.test(e.sql.trim())));
+}
+
 console.log(`\n结果：${passed} 通过 / ${failed} 失败`);
 if (failed > 0) process.exitCode = 1;

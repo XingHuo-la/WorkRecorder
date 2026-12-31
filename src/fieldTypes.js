@@ -142,14 +142,27 @@ export function renderFieldIcon(type) {
 }
 
 // field.options 存的是 JSON 字符串（来自 field_def.options）
+// 渲染热路径上每个单元格都会问一次候选选项，5000 行 × 几列 = 几万次 JSON.parse。
+// 按字段对象 + 原始串缓存解析结果；字段 options 被改写（字符串变了）自动失效。
+const fieldConfigCache = new WeakMap();
+const EMPTY_FIELD_CONFIG = {};
+
 export function parseFieldConfig(field) {
-  if (!field || !field.options) return {};
-  try {
-    const parsed = typeof field.options === 'string' ? JSON.parse(field.options) : field.options;
-    return parsed && typeof parsed === 'object' ? parsed : {};
-  } catch (error) {
-    return {};
+  if (!field || !field.options) return EMPTY_FIELD_CONFIG;
+  if (typeof field.options !== 'string') {
+    return field.options && typeof field.options === 'object' ? field.options : EMPTY_FIELD_CONFIG;
   }
+  const hit = fieldConfigCache.get(field);
+  if (hit && hit.raw === field.options) return hit.value;
+  let value = EMPTY_FIELD_CONFIG;
+  try {
+    const parsed = JSON.parse(field.options);
+    if (parsed && typeof parsed === 'object') value = parsed;
+  } catch (error) {
+    value = EMPTY_FIELD_CONFIG;
+  }
+  fieldConfigCache.set(field, { raw: field.options, value });
+  return value;
 }
 
 // 解析字段的候选项列表 → [{ value, label, tone }]
@@ -329,14 +342,56 @@ function renderAttachmentCell(value, ctx) {
     .map(item => ({ relPath: String(item?.relPath ?? item?.rel_path ?? ''), title: String(item?.title ?? '') }))
     .filter(item => item.relPath);
   if (!items.length && !notes.length) return renderEmpty(ctx);
-  // 两类附件：图片（嵌入到数据目录，可缩略预览）与普通文件（只存路径链接）
-  const images = items.filter(item => item.kind !== 'file');
-  const files = items.filter(item => item.kind === 'file');
   // 有内容的附件格右下角给一个「＋」：点它选来源（剪贴板 / 文件），空格双击也能加
   const addBtn = '<span class="ft-att-add" data-add-att="1" title="添加附件（剪贴板或文件）">＋</span>';
-  return `${images.length ? renderImagePart(images) : ''}${files.length ? renderFilePart(files, images.length > 0) : ''}${
-    notes.length ? renderNotePart(notes) : ''
-  }${addBtn}`;
+
+  // 一格只占一个「主位」，谁先加入谁上位（数组顺序就是加入顺序，2026-12-11 Sir 定）：
+  //   · 首位是图片 → 按列宽铺开；
+  //   · 首位是文件 → 图标 + 文件名胶囊；
+  // 后面的在表格里不占地方，只在主位旁记个数「+N」。N 不区分图片和文件 ——
+  // 用户要的是「还有几个东西」，不是「还有几张图」。
+  //
+  // **但 DOM 里要把全部附件画出来**（组内第一项以外打 is-folded）：
+  //   · 表格靠 CSS 只留主位（行高就是成本，一格塞 5 张图会把行撑成一面墙）；
+  //   · 卡片要把这些折叠项展开（卡片是看详情的地方，藏起来是反的）。
+  // 只画一张也能用（灯箱现在从数据取），但卡片就会跟着变成「只显示一张 + N」，
+  // 那是 Sir 明确否掉的那种设计。
+  const head = items[0];
+  const rest = items.length - 1;
+  const more = rest > 0
+    ? `<span class="ft-att-more" title="还有 ${rest} 个附件，双击查看全部">+${rest}</span>`
+    : '';
+  let headHtml = '';
+  if (head) {
+    // 按类型分两组画，但 is-folded 按**全局加入顺序**打 —— 所以表格永远只剩最先加入的那一个
+    const images = items.map((item, index) => ({ item, index })).filter(entry => entry.item.kind !== 'file');
+    const files = items.map((item, index) => ({ item, index })).filter(entry => entry.item.kind === 'file');
+    const headIsFile = head.kind === 'file';
+    // +N 必须画在**主位容器内部**：它要靠主位的左上角定位（position:relative），
+    // 挂成兄弟节点就会相对整格定位，主位是缩略图时角标会跑到格子左上角去。
+    headHtml = [
+      headIsFile ? renderFilePart(files, more) : renderImagePart(images, more),
+      headIsFile ? renderImagePart(images, '') : renderFilePart(files, ''),
+    ].filter(Boolean).join('');
+  }
+  return `${headHtml}${notes.length ? renderNotePart(notes) : ''}${addBtn}`;
+}
+
+/**
+ * 附件格的有序列表 → 灯箱条目。
+ *
+ * 灯箱必须从**数据**构造，不能像以前那样从 DOM 里捞 `img.ft-att-thumb`：
+ * 一格只渲染主位之后，后面那些图根本不在 DOM 里，捞出来永远只有一张。
+ * @returns {Array<{kind:'image'|'file', src?:string, path?:string, name:string}>}
+ */
+export function attachmentGallery(row, field) {
+  const raw = row?.values?.[field?.key];
+  const items = Array.isArray(raw) ? raw.filter(item => item && item.path) : [];
+  return items.map(item => {
+    const name = item.name || baseName(item.path);
+    if (item.kind === 'file') return { kind: 'file', path: item.path, name };
+    return { kind: 'image', src: toAssetUrl(item.path), path: item.path, name };
+  });
 }
 
 // 笔记胶囊。data-note-open / data-note-detach 与抽屉笔记区同名 ——
@@ -355,35 +410,29 @@ function renderNotePart(notes) {
   return `<span class="ft-note-list">${chips}${rest > 0 ? `<span class="ft-note-more">+${rest}</span>` : ''}</span>`;
 }
 
-function renderImagePart(items) {
-  const img = item =>
-    `<img class="ft-att-thumb" src="${escapeHtml(toAssetUrl(item.path))}" alt="${escapeHtml(item.name || '附件')}" title="${escapeHtml(item.name || '')}" />`;
-  // 单图：铺满列宽按比例展示。
-  // 多图（WPS 式折叠）：只完整显示第一张，其余以隐藏 img 折叠在后面（点开灯箱仍能翻全组），
-  // 右上角「+N」角标提示还有几张。
-  if (items.length === 1) {
-    return `<span class="ft-att-group">${img(items[0])}</span>`;
-  }
-  const rest = items.length - 1;
-  return `<span class="ft-att-group is-multi">${img(items[0])}${items
-    .slice(1)
-    .map(item => `<img class="ft-att-thumb is-folded" src="${escapeHtml(toAssetUrl(item.path))}" alt="${escapeHtml(item.name || '附件')}" title="${escapeHtml(item.name || '')}" />`)
-    .join('')}${rest > 0 ? `<span class="ft-att-more">+${rest}</span>` : ''}</span>`;
+function renderImagePart(entries, more = '') {
+  if (!entries.length && !more) return '';
+  const imgs = entries.map(({ item, index }) =>
+    `<img class="ft-att-thumb${index > 0 ? ' is-folded' : ''}" src="${escapeHtml(toAssetUrl(item.path))}" alt="${escapeHtml(item.name || '附件')}" title="${escapeHtml(item.name || '')}" />`
+  ).join('');
+  return `<span class="ft-att-group${more ? ' is-multi' : ''}">${imgs}${more}</span>`;
 }
 
 // 普通文件只显示「文件名」小胶囊（不暴露长路径），双击弹三个动作：
 // 资源管理器定位 / 默认应用打开 / 选择打开方式
-function renderFilePart(files, compact) {
-  const max = compact ? 1 : 2;
-  const visible = files.slice(0, max);
-  const rest = files.length - visible.length;
-  const chips = visible
-    .map(item => `<span class="ft-file-chip" data-path="${escapeHtml(item.path)}" data-name="${escapeHtml(item.name || baseName(item.path))}" title="${escapeHtml(item.name || baseName(item.path))}">
+function renderFilePart(entries, more = '') {
+  if (!entries.length && !more) return '';
+  const chips = entries.map(({ item, index }) => {
+    const name = item.name || baseName(item.path);
+    return `<span class="ft-file-chip${index > 0 ? ' is-folded' : ''}" data-path="${escapeHtml(item.path)}" data-name="${escapeHtml(name)}" title="${escapeHtml(name)}">
       <svg class="wr-icon" aria-hidden="true"><use href="#ic-type-attachment"/></svg>
-      <span class="ft-file-name">${escapeHtml(item.name || baseName(item.path))}</span>
-    </span>`)
-    .join('');
-  return `<span class="ft-file-list">${chips}${rest > 0 ? `<span class="ft-file-more">+${rest}</span>` : ''}</span>`;
+      <span class="ft-file-name">${escapeHtml(name)}</span>
+    </span>`;
+  }).join('');
+  // 主位是文件时，它跟图片一样占这个格子的「头位」，也带 is-multi。
+  // 计数角标排在**胶囊前面**而不是压在它上面：文件胶囊只有 22px 高，
+  // 叠一个 20px 的角标会把图标和半个文件名盖掉（这是 Sir 当场指出的问题）。
+  return `<span class="ft-file-list${more ? ' is-multi' : ''}">${more}${chips}</span>`;
 }
 
 function renderTextCell(value, ctx) {
@@ -725,7 +774,8 @@ function openCheckboxEditor(cellEl, field, value, actions) {
 
 // ---- 选项下拉面板（单选 / 多选共用，对齐设计稿②）----
 function openSelectPanel(cellEl, field, value, actions, { multiple = false } = {}) {
-  const options = resolveOptions(field, actions);
+  // 复制一份：面板里「新建选项」会往 options 里 push，不能改到 parseFieldConfig 的缓存。
+  const options = [...resolveOptions(field, actions)];
   const searchable = true;
 
   const panel = document.createElement('div');

@@ -10,6 +10,9 @@
 // closeAllPanels 仍然两层都收（真正要全关的时候用它）。
 
 import { escapeHtml } from './htmlUtils.js';
+// 附件路径 → WebView 能加载的协议地址。灯箱要能只凭一个 path 就画出图
+// （从数据构造 gallery 时，调用方可能只给了 path）。
+import { convertSrc } from './attachmentOps.js';
 // 跳转栈只需要一个「关掉当前层」的回调，这里注入；navigation 不反过来依赖 UI。
 import { setNavCloser } from './navigation.js';
 // 选项面板要把「这一列里已有的值」补成选项，判断逻辑在 fieldCheck（纯函数，可单测）。
@@ -161,7 +164,7 @@ export function openDrawer({ title, subtitle = '', width = 396, body, footer = '
     if (el.contains(event.target)) return;
     // 单元格编辑器（下拉 / 日期日历 / 附件面板 / 灯箱 / 全局弹窗）都挂在 body 上，
     // 点它们不算「点在外面」，否则从抽屉里编辑字段时抽屉会先被关掉。
-    if (event.target.closest?.('.ft-dropdown, .flatpickr-calendar, .sh-pop, .sh-dp, .sh-lightbox, .custom-modal-overlay')) return;
+    if (event.target.closest?.('.ft-dropdown, .flatpickr-calendar, .sh-pop, .sh-dp, .sh-lightbox, .custom-modal-overlay, .cle-overlay')) return;
     closeAllPanels();
   };
   const onKey = event => {
@@ -174,7 +177,7 @@ export function openDrawer({ title, subtitle = '', width = 396, body, footer = '
     // .sh-pop 是浮层菜单（附件来源 / 文件动作 / 下拉面板）：它们自己会收，
     // 这一下要让给它们，否则「Esc 关菜单」会顺带把整条记录关掉。
     if (document.querySelector(
-      '.sh-pop, .ft-cell-editing, .ft-inline-input, .sh-dp, .ft-dropdown, .sh-lightbox, .custom-modal-overlay, .rd-title-input, .rd-fieldcfg-rename'
+      '.sh-pop, .ft-cell-editing, .ft-inline-input, .sh-dp, .ft-dropdown, .sh-lightbox, .custom-modal-overlay, .rd-title-input, .rd-fieldcfg-rename, .cle-overlay'
     )) return;
     // 跳转栈（T09）：宿主在这里有机会把「关掉」换成「退回上一条记录」。
     // 必须先问宿主再关 —— 关掉之后栈里那一层已经没了，就再也回不去。
@@ -499,6 +502,76 @@ export function openFileActionMenu(anchor, { name, path }, handlers = {}) {
     closeFloats();
     handlers[action]?.(path);
   });
+}
+
+/**
+ * 单个附件的右键菜单（图片 / 文件共用一个外壳，动作按类型分）。
+ *
+ * 为什么不复用 openFileActionMenu：那个是「链接文件」专用（头部写着「仅保存链接」，
+ * 只有定位 / 打开 / 打开方式三个动作）。图片没有「打开方式」，反过来文件没有「复制图片」，
+ * 拼成一个大而全的菜单，用户每次都得在灰掉的项里挑。
+ *
+ * anchor 给元素 = 贴着它弹（表格里的胶囊、缩略图）；anchor 给 null 时用 handlers.point 的坐标
+ * —— 灯箱里右键、卡片里右键都是「一个点」，没有可贴的锚。
+ *
+ * 删除放在最后一条、分隔线之下：它是唯一不可撤销地改数据的动作
+ * （撤销栈能救回来，但用户点之前得先看见它跟上面那几个不是一类）。
+ */
+export function openAttachmentMenu(anchor, item, handlers = {}) {
+  const isFile = item?.kind === 'file';
+  // 灯箱里右键：用户已经在大图上了，「查看大图」等于再开一层自己，纯多余。
+  // 表格 / 卡片里右键才有意义（那里是进灯箱的唯一入口）。
+  const inLightbox = handlers.inLightbox === true;
+  const anchorEl = anchor?.nodeType === 1 ? anchor : null;
+  // 调用方给的是鼠标坐标（{x,y}），openPopover 要的是 rect —— 在这里换算一次，
+  // 别指望每个调用点都记得补 right/bottom（漏了菜单会跑到视口左上角）。
+  const point = !anchorEl && handlers.point ? handlers.point : null;
+  const pointRect = point
+    ? { left: point.x, top: point.y, right: point.x, bottom: point.y, width: 0, height: 0 }
+    : undefined;
+  const rows = isFile
+    ? `<button type="button" class="sh-menu-item" data-act="open">
+      <svg class="wr-icon" aria-hidden="true"><use href="#ic-notebook"/></svg>用默认应用打开
+    </button>
+    <button type="button" class="sh-menu-item" data-act="reveal">
+      <svg class="wr-icon" aria-hidden="true"><use href="#ic-search"/></svg>打开所在文件夹
+    </button>
+    <button type="button" class="sh-menu-item" data-act="openWith">
+      <svg class="wr-icon" aria-hidden="true"><use href="#ic-sliders"/></svg>选择打开方式…
+    </button>
+    <button type="button" class="sh-menu-item" data-act="copyPath">
+      <svg class="wr-icon" aria-hidden="true"><use href="#ic-copy"/></svg>复制文件路径
+    </button>`
+    // 图片：只留真用得上的两个。
+    // 「复制文件路径」对图片没有意义 —— 图片是被**复制进应用数据目录**的
+    // （...assets/sheets/202612/xxx.png），那路径既不是「我的原图在哪」，
+    // 复制出去也当不了图片用。要内容请用「复制图片」。
+    : `${inLightbox ? '' : `<button type="button" class="sh-menu-item" data-act="preview">
+      <svg class="wr-icon" aria-hidden="true"><use href="#ic-search"/></svg>查看大图
+    </button>`}<button type="button" class="sh-menu-item" data-act="copyImage">
+      <svg class="wr-icon" aria-hidden="true"><use href="#ic-copy"/></svg>复制图片
+    </button>`;
+  const el = openPopover(anchorEl, 'sh-filemenu', `
+    <div class="sh-menu-head">
+      <span class="sh-menu-title">${escapeHtml(item?.name || (isFile ? '附件' : '图片'))}</span>
+      <span class="sh-menu-sub">${isFile ? '链接文件' : '图片'}</span>
+    </div>
+    <div class="sh-menu-sep"></div>
+    ${rows}
+    <div class="sh-menu-sep"></div>
+    <button type="button" class="sh-menu-item is-danger" data-act="remove">
+      <svg class="wr-icon" aria-hidden="true"><use href="#ic-trash"/></svg>从单元格移除
+    </button>`, { width: 236, rect: pointRect });
+  if (!el) return null;
+
+  el.addEventListener('click', event => {
+    const action = event.target.closest('[data-act]')?.dataset.act;
+    if (!action) return;
+    // 只收浮层：卡片里右键时抽屉还开着，closeAllPanels 会把人踢出详情
+    closeFloats();
+    handlers[action]?.(item);
+  });
+  return el;
 }
 
 /**
@@ -1398,25 +1471,45 @@ export function openSortPanel(anchor, { fields, sorts, onApply }) {
 const LB_ZOOM_MIN = 1;   // 1 = 适应窗口
 const LB_ZOOM_MAX = 8;
 
-export function openImagePreview(src, name = '', gallery = null) {
-  if (!src) return null;
-  const items = (Array.isArray(gallery) && gallery.length ? gallery : [{ src, name }]).filter(item => item && item.src);
-  let index = Math.max(0, items.findIndex(item => item.src === src));
+export function openImagePreview(src, name = '', gallery = null, handlers = {}) {
+  // 一格附件里可能混着图片和文件，灯箱必须**一个一个走**，不能只翻图片：
+  // 用户点开第一张图，往右切三下就该看到第 4 个附件是什么，哪怕它是 .docx。
+  const fileName = path => String(path || '').split(/[\\/]/).pop() || '附件';
+  const toItem = item => {
+    if (!item || typeof item !== 'object') return null;
+    if (item.kind === 'file') {
+      if (!item.path) return null;
+      return { kind: 'file', path: String(item.path), name: item.name || fileName(item.path) };
+    }
+    const url = item.src || (item.path ? convertSrc(item.path) : '');
+    return url ? { kind: 'image', src: url, path: item.path || '', name: item.name || '' } : null;
+  };
+  const source = Array.isArray(gallery) && gallery.length ? gallery : [{ src, name }];
+  const items = source.map(toItem).filter(Boolean);
+  if (!items.length) return null;
+  // 起点按 src 找，找不到再按名字找，都没有就从头开始（右键「查看大图」常常给的是别的格子）
+  let index = Math.max(0, items.findIndex(item => (src && item.src === src) || (name && item.name === name)));
 
+  const first = items[index];
   const wrap = document.createElement('div');
   wrap.className = 'sh-lightbox';
   wrap.innerHTML = `
     <figure class="sh-lightbox-figure">
       <div class="sh-lightbox-stage">
-        <img class="sh-lightbox-img" src="${escapeHtml(items[index].src)}" alt="${escapeHtml(items[index].name || '')}" draggable="false" />
+        <img class="sh-lightbox-img" src="${escapeHtml(first.kind === 'file' ? '' : first.src)}" alt="${escapeHtml(first.name || '')}" draggable="false" />
+        <div class="sh-lightbox-file" hidden>
+          <svg class="wr-icon" aria-hidden="true"><use href="#ic-type-attachment"/></svg>
+          <div class="sh-lightbox-file-name"></div>
+          <div class="sh-lightbox-file-hint">单击用默认应用打开 · 右键更多</div>
+        </div>
       </div>
       <figcaption class="sh-lightbox-cap"></figcaption>
     </figure>
     ${items.length > 1 ? `
-      <button type="button" class="sh-lightbox-nav is-prev" data-nav="-1" aria-label="上一张">
+      <button type="button" class="sh-lightbox-nav is-prev" data-nav="-1" aria-label="上一个">
         <svg class="wr-icon" aria-hidden="true"><use href="#ic-chevron-right"/></svg>
       </button>
-      <button type="button" class="sh-lightbox-nav is-next" data-nav="1" aria-label="下一张">
+      <button type="button" class="sh-lightbox-nav is-next" data-nav="1" aria-label="下一个">
         <svg class="wr-icon" aria-hidden="true"><use href="#ic-chevron-right"/></svg>
       </button>` : ''}
     <div class="sh-lightbox-tools" role="group" aria-label="缩放">
@@ -1431,10 +1524,15 @@ export function openImagePreview(src, name = '', gallery = null) {
       <svg class="wr-icon" aria-hidden="true"><use href="#ic-close"/></svg>
     </button>`;
   document.body.appendChild(wrap);
-  requestAnimationFrame(() => wrap.classList.add('is-on'));
+  // 强制一次布局让 opacity:0 落定，再挂 is-on —— 过渡照样从 0 渐变到 1，
+  // 但不依赖 rAF。窗口在后台 / 无头环境里 rAF 会被节流到几秒，只靠它进场会「打不开」。
+  void wrap.offsetWidth;
+  wrap.classList.add('is-on');
 
   const stage = wrap.querySelector('.sh-lightbox-stage');
   const img = wrap.querySelector('.sh-lightbox-img');
+  const fileCard = wrap.querySelector('.sh-lightbox-file');
+  const fileNameEl = wrap.querySelector('.sh-lightbox-file-name');
   const cap = wrap.querySelector('.sh-lightbox-cap');
   const zoomText = wrap.querySelector('.sh-lightbox-zoom');
 
@@ -1444,6 +1542,8 @@ export function openImagePreview(src, name = '', gallery = null) {
   let panY = 0;
   let drag = null;
   let suppressClick = false; // 拖动结束那一下的 click 不算「点击」
+
+  const isFilePage = () => items[index]?.kind === 'file';
 
   const stageBox = () => {
     const r = stage.getBoundingClientRect();
@@ -1485,6 +1585,7 @@ export function openImagePreview(src, name = '', gallery = null) {
 
   // 原始像素：把「布局尺寸 → 原生像素」的比值当成一次缩放
   const zoomActual = () => {
+    if (isFilePage()) return;
     const natural = img.naturalWidth || 0;
     const layout = img.offsetWidth || 0;
     if (!natural || !layout) return;
@@ -1494,14 +1595,27 @@ export function openImagePreview(src, name = '', gallery = null) {
 
   const paint = () => {
     const item = items[index];
-    img.src = item.src;
-    img.alt = item.name || '';
+    const file = item.kind === 'file';
+    wrap.classList.toggle('is-file', file);
+    if (file) {
+      // 清掉 src 而不是留着上一张：留着会有一次「旧图闪一下再消失」
+      img.hidden = true;
+      img.removeAttribute('src');
+      img.alt = '';
+      fileNameEl.textContent = item.name || '附件';
+      fileCard.hidden = false;
+    } else {
+      fileCard.hidden = true;
+      img.hidden = false;
+      img.src = item.src;
+      img.alt = item.name || '';
+    }
     cap.textContent = items.length > 1
-      ? `${item.name || '图片'}　${index + 1} / ${items.length}`
+      ? `${item.name || (file ? '附件' : '图片')}　${index + 1} / ${items.length}`
       : (item.name || '');
     resetZoom(); // 换图必须回到「适应」，否则下一张会带着上一张的缩放
   };
-  paint();
+  paint(); // 首屏必须显式画一次：模板里的 src / 图注只是「看起来对」，文件页还得切掉 img
 
   const step = delta => {
     if (items.length < 2) return;
@@ -1515,10 +1629,31 @@ export function openImagePreview(src, name = '', gallery = null) {
     ro?.disconnect();
     setTimeout(() => wrap.remove(), 160);
   };
+
+  // 「打开这个文件」只有这一个入口：单击、双击都进来，400ms 内只放行一次 ——
+  // 否则双击会触发两次 click + 一次 dblclick，一口气开三个 Word。
+  let lastOpenAt = 0;
+  const openFileItem = item => {
+    if (!item || item.kind !== 'file') return;
+    const now = Date.now();
+    if (now - lastOpenAt < 400) return;
+    lastOpenAt = now;
+    handlers.openFile?.(item);
+  };
+
+  // 右键删除后灯箱里这一项要立刻消失：交给菜单的 `remove` 回调走这里
+  const dropCurrent = () => {
+    if (items.length <= 1) { close(); return; }
+    items.splice(index, 1);
+    if (index >= items.length) index = 0;
+    paint();
+  };
+
   const onKey = event => {
     if (event.key === 'Escape') { event.stopPropagation(); close(); return; }
     if (event.key === 'ArrowLeft') { event.preventDefault(); event.stopPropagation(); step(-1); return; }
     if (event.key === 'ArrowRight') { event.preventDefault(); event.stopPropagation(); step(1); return; }
+    if (isFilePage()) return; // 文件页没有缩放，别把 +/-/0/1 吃掉（用户可能在别的控件里打字）
     if (event.key === '+' || event.key === '=') { event.preventDefault(); event.stopPropagation(); zoomTo(scale * 1.25); return; }
     if (event.key === '-' || event.key === '_') { event.preventDefault(); event.stopPropagation(); zoomTo(scale / 1.25); return; }
     if (event.key === '0') { event.preventDefault(); event.stopPropagation(); resetZoom(); return; }
@@ -1528,13 +1663,14 @@ export function openImagePreview(src, name = '', gallery = null) {
   // 滚轮缩放（含触控板捏合，WebView2 会带 ctrlKey）：必须以光标为不动点，
   // 否则放大后想看的那块细节会跑出取景框。
   stage.addEventListener('wheel', event => {
+    if (isFilePage()) return;
     event.preventDefault();
     zoomTo(scale * (event.deltaY < 0 ? 1.15 : 1 / 1.15), event.clientX, event.clientY);
   }, { passive: false });
 
   stage.addEventListener('pointerdown', event => {
     suppressClick = false;
-    if (event.button !== 0 || scale <= 1.0005) return;
+    if (event.button !== 0 || scale <= 1.0005 || isFilePage()) return;
     drag = { id: event.pointerId, x: event.clientX, y: event.clientY, px: panX, py: panY, moved: 0 };
     try { stage.setPointerCapture(event.pointerId); } catch { /* 合成事件没有真实 pointerId，忽略 */ }
     wrap.classList.add('is-panning');
@@ -1563,14 +1699,22 @@ export function openImagePreview(src, name = '', gallery = null) {
   const ro = new ResizeObserver(() => { clampPan(); applyZoom(); });
   ro.observe(stage);
 
+  // 所有「点到了谁」的判断都走 composedPath，不用 event.target.closest：
+  // 箭头里是 <svg><use href="#ic-chevron-right">，<use> 在 Chromium 里是**影子树**，
+  // 命中内部节点时 target 是影子里那个元素，closest 跨不出影子边界 → 返回 null
+  // → 落到后面的「点空白就关」。真机（WebView2）上就表现为「点左右箭头没反应」。
+  // composedPath 是从 target 一路到 window 的完整链路，穿过影子树，稳。
+  const within = (path, selector) => path.some(node => node.nodeType === 1 && typeof node.matches === 'function' && node.matches(selector));
+
   wrap.addEventListener('click', event => {
-    const nav = event.target.closest('[data-nav]');
+    const path = typeof event.composedPath === 'function' ? event.composedPath() : [event.target];
+    const nav = path.find(node => node.nodeType === 1 && typeof node.matches === 'function' && node.matches('[data-nav]'));
     if (nav) {
       event.stopPropagation();
       step(Number(nav.dataset.nav));
       return;
     }
-    const zoomBtn = event.target.closest('[data-zoom]');
+    const zoomBtn = path.find(node => node.nodeType === 1 && typeof node.matches === 'function' && node.matches('[data-zoom]'));
     if (zoomBtn) {
       event.stopPropagation();
       const act = zoomBtn.dataset.zoom;
@@ -1580,14 +1724,38 @@ export function openImagePreview(src, name = '', gallery = null) {
       else resetZoom();
       return;
     }
-    if (event.target.closest('.sh-lightbox-close')) { close(); return; }
-    if (event.target.closest('.sh-lightbox-tools')) return;
+    if (within(path, '.sh-lightbox-close')) { close(); return; }
+    if (within(path, '.sh-lightbox-tools')) return;
+    // 文件卡片是「内容」，不是背景：点它不退出。
+    // 而且**单击就等于打开** —— 一张大卡片摆在那儿，左键点上去什么都不发生，
+    // 用户只会认为「这个界面点不动」（Sir 报的就是这个）。双击走同一个入口，靠时间窗去重。
+    if (within(path, '.sh-lightbox-file')) { openFileItem(items[index]); return; }
     if (suppressClick) { suppressClick = false; return; }
     // 放大态下「点图片」不关（那一下是留给拖拽的），但点图片外的空白照关；
     // 适应态保持「点哪都能退出」的老手感。
     if (scale > 1.0005 && event.target === img) return;
     close();
   });
+
+  // 文件页：双击也用默认应用打开（单击已经打开过，时间窗里再来的不重复开）
+  wrap.addEventListener('dblclick', event => {
+    const dblPath = typeof event.composedPath === 'function' ? event.composedPath() : [event.target];
+    if (!within(dblPath, '.sh-lightbox-file')) return;
+    event.preventDefault();
+    openFileItem(items[index]);
+  });
+
+  // 右键：图片和文件都出菜单，动作由调用方决定（它才知道这一格属于哪条记录）
+  wrap.addEventListener('contextmenu', event => {
+    const item = items[index];
+    const ctxPath = typeof event.composedPath === 'function' ? event.composedPath() : [event.target];
+    const onContent = ctxPath.includes(img) || within(ctxPath, '.sh-lightbox-file');
+    if (!item || !onContent) return;
+    event.preventDefault();
+    event.stopPropagation();
+    handlers.menu?.(item, { x: event.clientX, y: event.clientY, remove: dropCurrent });
+  });
+
   document.addEventListener('keydown', onKey, true);
   img.addEventListener('load', () => { if (scale > 1.0005) { clampPan(); applyZoom(); } });
   return close;

@@ -83,14 +83,27 @@ export function defaultWidthFor(type) {
   return FIELD_DEFAULT_WIDTH[type] || 160;
 }
 
+// 和 fieldTypes.parseFieldConfig 同一个理由：选项查询在渲染 / 搜索 / 排序里每格都会走，
+// 每次重新 JSON.parse 字段配置是纯浪费。按字段对象缓存，options 串变了自动失效。
+const optionsConfigCache = new WeakMap();
+const EMPTY_OPTIONS_CONFIG = {};
+
 export function parseOptions(field) {
-  if (!field || !field.options) return {};
-  try {
-    const parsed = typeof field.options === 'string' ? JSON.parse(field.options) : field.options;
-    return parsed && typeof parsed === 'object' ? parsed : {};
-  } catch (error) {
-    return {};
+  if (!field || !field.options) return EMPTY_OPTIONS_CONFIG;
+  if (typeof field.options !== 'string') {
+    return field.options && typeof field.options === 'object' ? field.options : EMPTY_OPTIONS_CONFIG;
   }
+  const hit = optionsConfigCache.get(field);
+  if (hit && hit.raw === field.options) return hit.value;
+  let value = EMPTY_OPTIONS_CONFIG;
+  try {
+    const parsed = JSON.parse(field.options);
+    if (parsed && typeof parsed === 'object') value = parsed;
+  } catch (error) {
+    value = EMPTY_OPTIONS_CONFIG;
+  }
+  optionsConfigCache.set(field, { raw: field.options, value });
+  return value;
 }
 
 // 字段配置是「一个 JSON blob 装所有开关」。以前有三处各自重新拼一遍，
@@ -1533,14 +1546,28 @@ export async function setDefaultTableId(tableId) {
 // localStorage 换台机器就没了，而且和主题等设置不同源。
 // ==========================================
 
-async function readSetting(key) {
+export async function readSetting(key) {
   const rows = await db().dbQuery('SELECT value FROM settings WHERE key = ?', [String(key)]);
   const value = rows?.[0]?.value;
   return value == null ? '' : String(value);
 }
 
-async function writeSetting(key, value) {
+export async function writeSetting(key, value) {
   await db().dbExecute('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', [String(key), String(value)]);
+}
+
+// ---- 卡片布局（记录详情）------------------------------------------------
+//
+// 表级**一份** JSON，不是每字段一份：顺序 / 分组是表的概念，
+// 逐字段存会逼着每次调整都全表刷一遍 order，而且新加的列没有位置可表达。
+// tableKey 由 cardLayout.cardLayoutKey 统一生成（`preset` / `sheet:7`），
+// 这里只认拼好的 settings 键，避免两处各拼一遍前缀。
+export async function loadCardLayout(tableKey) {
+  return readSetting(`card_layout:${String(tableKey ?? 'preset')}`);
+}
+
+export async function saveCardLayout(tableKey, text) {
+  await writeSetting(`card_layout:${String(tableKey ?? 'preset')}`, String(text ?? ''));
 }
 
 /**

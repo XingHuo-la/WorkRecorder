@@ -1718,349 +1718,6 @@ input[type="text"], input[type="date"], input[type="number"], select, textarea {
 }
 
 /* =========================================
-   FreeCell
-   ========================================= */
-.freecell-view {
-  max-width: none !important;
-}
-
-.freecell-page-head {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 24px;
-  margin-bottom: 18px;
-}
-
-.freecell-kicker {
-  margin-bottom: 5px;
-  color: var(--color-primary);
-  font-size: 11px;
-  font-weight: 900;
-  letter-spacing: 0.18em;
-}
-
-.freecell-page-head h1 {
-  margin: 0;
-  color: var(--text-main);
-  font-size: 30px;
-  letter-spacing: -0.03em;
-}
-
-.freecell-page-head p {
-  margin: 7px 0 0;
-  color: var(--text-muted);
-  font-size: 13px;
-}
-
-.freecell-head-stats {
-  display: flex;
-  align-items: stretch;
-  gap: 8px;
-}
-
-.freecell-head-stats > div {
-  display: grid;
-  min-width: 78px;
-  gap: 3px;
-  padding: 8px 12px;
-  border: 1px solid var(--border-light);
-  border-radius: 10px;
-  background: var(--bg-card);
-  text-align: center;
-}
-
-.freecell-head-stats span {
-  color: var(--text-muted);
-  font-size: 10px;
-  font-weight: 800;
-}
-
-.freecell-head-stats strong {
-  color: var(--text-main);
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-  font-size: 18px;
-}
-
-.freecell-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  margin-bottom: 10px;
-}
-
-.freecell-toolbar-main,
-.freecell-toolbar-side {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.freecell-toolbar button {
-  min-height: 34px;
-  margin: 0;
-  padding-inline: 13px;
-  font-size: 12px;
-}
-
-.freecell-option {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--text-muted);
-  font-size: 12px;
-  font-weight: 700;
-  white-space: nowrap;
-}
-
-.freecell-option input { margin: 0; }
-
-.freecell-message {
-  min-height: 26px;
-  padding: 5px 10px;
-  color: var(--text-muted);
-  font-size: 12px;
-  opacity: 0.9;
-  transition: color 160ms ease, transform 160ms ease;
-}
-
-.freecell-message.show { transform: translateY(-1px); color: var(--text-main); }
-.freecell-message[data-tone="warning"] { color: var(--color-warning); }
-.freecell-message[data-tone="success"] { color: var(--color-success); }
-
-.freecell-board {
-  --card-width: clamp(64px, 7.15vw, 92px);
-  --card-height: calc(var(--card-width) * 1.38);
-  --card-step: clamp(34px, calc(var(--card-height) * 0.2), 48px);
-  min-height: 640px;
-  padding: 20px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  border-radius: 20px;
-  background:
-    radial-gradient(circle at 18% 12%, rgba(255, 255, 255, 0.08), transparent 24%),
-    radial-gradient(circle at 80% 2%, rgba(255, 255, 255, 0.045), transparent 22%),
-    linear-gradient(145deg, #176a53, #0a483a 52%, #06362e);
-  box-shadow: inset 0 1px 0 rgba(255,255,255,0.12), inset 0 -18px 60px rgba(0,0,0,0.18), 0 18px 44px rgba(15, 23, 42, 0.16);
-  color: #fff;
-  user-select: none;
-}
-
-.freecell-top-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  gap: 16px;
-  align-items: end;
-  margin-bottom: 28px;
-}
-
-.freecell-zone-group { min-width: 0; }
-.freecell-zone-group.align-right .freecell-zone-title { text-align: right; }
-
-.freecell-zone-title {
-  margin-bottom: 7px;
-  color: rgba(255,255,255,0.62);
-  font-size: 10px;
-  font-weight: 900;
-  letter-spacing: 0.1em;
-}
-
-.freecell-zone-divider {
-  align-self: center;
-  padding-top: 18px;
-  color: rgba(255,255,255,0.22);
-  font-size: 10px;
-  font-weight: 900;
-  letter-spacing: 0.2em;
-}
-
-.freecell-slots {
-  display: grid;
-  grid-template-columns: repeat(4, var(--card-width));
-  gap: clamp(5px, 0.8vw, 10px);
-}
-
-.freecell-zone-group.align-right .freecell-slots { justify-content: end; }
-
-.freecell-slot {
-  position: relative;
-  width: var(--card-width);
-  height: var(--card-height);
-  border: 1px solid rgba(255,255,255,0.24);
-  border-radius: 9px;
-  background: rgba(0,0,0,0.11);
-  box-shadow: inset 0 0 0 1px rgba(0,0,0,0.10);
-}
-
-.freecell-slot-label {
-  position: absolute;
-  left: 50%;
-  bottom: -18px;
-  transform: translateX(-50%);
-  color: rgba(255,255,255,0.44);
-  font-size: 9px;
-  white-space: nowrap;
-}
-
-.freecell-empty-mark,
-.freecell-foundation-mark {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  color: rgba(255,255,255,0.16);
-  font-size: calc(var(--card-width) * 0.5);
-  font-weight: 300;
-}
-
-.freecell-foundation-mark { color: rgba(255,255,255,0.22); }
-
-.freecell-columns {
-  display: grid;
-  grid-template-columns: repeat(8, minmax(0, 1fr));
-  gap: clamp(6px, 0.85vw, 12px);
-  align-items: start;
-}
-
-.freecell-column {
-  position: relative;
-  min-width: 0;
-  min-height: calc(var(--card-height) + max(330px, calc((var(--cards) - 1) * var(--card-step))));
-  border-radius: 10px;
-}
-
-.freecell-column::before {
-  content: "";
-  position: absolute;
-  inset: 0 auto auto 50%;
-  width: min(100%, var(--card-width));
-  height: var(--card-height);
-  transform: translateX(-50%);
-  border: 1px dashed rgba(255,255,255,0.16);
-  border-radius: 9px;
-}
-
-.freecell-column-empty {
-  position: absolute;
-  top: 36px;
-  left: 0;
-  width: 100%;
-  color: rgba(255,255,255,0.22);
-  font-size: 10px;
-  text-align: center;
-}
-
-.freecell-card {
-  position: absolute;
-  top: 0;
-  left: 50%;
-  z-index: 2;
-  width: min(100%, var(--card-width));
-  height: var(--card-height);
-  min-height: 0;
-  margin: 0;
-  padding: 0;
-  transform: translateX(-50%);
-  border: 1px solid #d8dee6;
-  border-radius: 9px;
-  background:
-    linear-gradient(135deg, rgba(255,255,255,0.9), transparent 38%),
-    repeating-linear-gradient(45deg, rgba(15,23,42,0.018) 0 1px, transparent 1px 4px),
-    #fff;
-  color: #111827 !important;
-  box-shadow: 0 4px 10px rgba(1, 22, 17, 0.22);
-  cursor: grab;
-  transition: transform 130ms ease, box-shadow 130ms ease, border-color 130ms ease;
-}
-
-.freecell-column .freecell-card {
-  top: calc(var(--card-index, 0) * var(--card-step));
-}
-
-.freecell-card.red,
-.freecell-card[data-card-suit="diamonds"],
-.freecell-card[data-card-suit="hearts"] { color: #d71936 !important; }
-.freecell-card.black,
-.freecell-card[data-card-suit="clubs"],
-.freecell-card[data-card-suit="spades"] { color: #12151c !important; }
-.freecell-card:hover { transform: translateX(-50%) translateY(-2px); box-shadow: 0 8px 18px rgba(1,22,17,0.28); }
-.freecell-card:active { cursor: grabbing; }
-.freecell-card.selected { border-color: #ffd166; box-shadow: 0 0 0 3px rgba(255,209,102,0.38), 0 8px 18px rgba(1,22,17,0.28); }
-
-.freecell-card-corner {
-  position: absolute;
-  left: 7px;
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  line-height: 1;
-  white-space: nowrap;
-}
-
-.freecell-card-corner-top { top: 6px; }
-.freecell-card-corner-bottom { right: 7px; bottom: 6px; left: auto; transform: rotate(180deg); }
-.freecell-card-corner b { font-family: Georgia, 'Times New Roman', serif; font-size: clamp(16px, 1.65vw, 22px); font-weight: 800; letter-spacing: -0.04em; }
-.freecell-card-corner i { font-family: Georgia, 'Times New Roman', serif; font-size: clamp(15px, 1.5vw, 20px); font-style: normal; }
-.freecell-card-suit { display: grid; height: 100%; place-items: center; padding-top: 10px; font-family: Georgia, 'Times New Roman', serif; font-size: calc(var(--card-width) * 0.46); opacity: 0.92; }
-
-.freecell-win-dialog { display: grid; justify-items: center; gap: 10px; padding: 8px 0; text-align: center; }
-.freecell-win-mark { display: grid; width: 62px; height: 62px; place-items: center; border-radius: 50%; background: rgba(var(--color-success-rgb),0.12); color: var(--color-success); font-size: 32px; }
-.freecell-win-dialog > strong { color: var(--text-main); font-size: 36px; }
-.freecell-win-dialog > span { color: var(--text-muted); font-size: 13px; }
-.freecell-win-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; width: 100%; margin-top: 8px; }
-.freecell-win-grid div { display: grid; gap: 5px; padding: 12px; border: 1px solid var(--border-light); border-radius: 10px; background: var(--overlay-light); }
-.freecell-win-grid small { color: var(--text-muted); }
-.freecell-win-grid b { color: var(--text-main); font-size: 18px; }
-
-.freecell-stats-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; }
-.freecell-stats-grid > div { display: grid; gap: 6px; padding: 12px; border: 1px solid var(--border-light); border-radius: 10px; background: var(--overlay-light); }
-.freecell-stats-grid span { color: var(--text-muted); font-size: 11px; }
-.freecell-stats-grid strong { color: var(--text-main); font-size: 18px; }
-.freecell-history-title { margin: 20px 0 8px; color: var(--text-main); font-weight: 800; }
-.freecell-history-list { display: grid; gap: 6px; }
-.freecell-history-row { display: grid; grid-template-columns: 54px 70px 54px minmax(0,1fr); gap: 8px; align-items: center; padding: 8px 10px; border: 1px solid var(--border-light); border-radius: 8px; color: var(--text-secondary); font-size: 12px; }
-.freecell-history-row span { font-weight: 800; }
-.freecell-history-row.won span { color: var(--color-success); }
-.freecell-history-row.lost span { color: var(--color-warning); }
-.freecell-history-row em { color: var(--text-muted); font-style: normal; }
-.freecell-history-row small { color: var(--text-muted); text-align: right; }
-.freecell-history-empty { padding: 16px; border: 1px dashed var(--border-medium); border-radius: 8px; color: var(--text-muted); text-align: center; }
-.freecell-reset-statistics { margin: 16px 0 0 !important; color: var(--color-danger) !important; }
-
-.freecell-rules-dialog { display: grid; gap: 12px; }
-.freecell-rules-dialog section { padding: 12px 14px; border-left: 3px solid var(--color-primary); border-radius: 6px; background: var(--overlay-light); }
-.freecell-rules-dialog strong { color: var(--text-main); }
-.freecell-rules-dialog p { margin: 5px 0 0; color: var(--text-secondary); font-size: 13px; line-height: 1.65; }
-
-.freecell-confirm-message {
-  padding: 4px 0;
-  color: var(--text-secondary);
-  font-size: 14px;
-  line-height: 1.75;
-}
-
-@media screen and (max-width: 1180px) {
-  .freecell-board { --card-width: clamp(58px, 7vw, 78px); padding: 16px; }
-  .freecell-zone-divider { display: none; }
-  .freecell-top-row { grid-template-columns: 1fr 1fr; }
-}
-
-@media screen and (max-width: 900px) {
-  .freecell-page-head { align-items: flex-start; flex-direction: column; }
-  .freecell-toolbar { align-items: flex-start; flex-direction: column; }
-  .freecell-board { overflow-x: auto; }
-  .freecell-top-row, .freecell-columns { min-width: 720px; }
-}
-
-@media screen and (max-width: 760px) {
-  .freecell-head-stats { width: 100%; }
-  .freecell-head-stats > div { flex: 1; min-width: 0; }
-  .freecell-stats-grid { grid-template-columns: repeat(2, 1fr); }
-  .freecell-history-row { grid-template-columns: 50px 64px 48px minmax(120px,1fr); }
-}
-
-/* =========================================
    Zero-friction dashboard
    ========================================= */
 body {
@@ -4226,87 +3883,8 @@ body::before {
   grid-template-columns: repeat(5, minmax(0, 1fr));
 }
 
-.freecell-view {
-  overflow: hidden;
-}
-
-.freecell-game-shell {
-  max-width: 100%;
-  overflow: hidden;
-  border-color: var(--border-light);
-  background: var(--game-table-deep);
-}
-
-.freecell-gamebar {
-  background: linear-gradient(90deg, color-mix(in srgb, var(--game-card) 7%, transparent), transparent 34%), var(--game-table-deep);
-}
-
-.freecell-game-shell .freecell-board {
-  --card-width: clamp(72px, 7.25vw, 102px);
-  --card-height: calc(var(--card-width) * 1.42);
-  --card-step: clamp(38px, calc(var(--card-height) * 0.29), 52px);
-  min-height: 650px;
-  background: radial-gradient(circle at 20% 8%, color-mix(in srgb, var(--game-card) 8%, transparent), transparent 27%), linear-gradient(145deg, var(--game-table), var(--game-table-deep));
-}
-
-.freecell-board .freecell-card,
-.freecell-drag-card,
-.freecell-motion-card {
-  border-color: var(--game-card-border) !important;
-  background: linear-gradient(135deg, color-mix(in srgb, var(--game-card) 96%, transparent), color-mix(in srgb, var(--game-card) 82%, var(--game-card-black)) 145%), var(--game-card) !important;
-  box-shadow: 0 5px 12px color-mix(in srgb, var(--game-table-deep) 48%, transparent) !important;
-}
-
-.freecell-card.red,
-.freecell-card[data-card-suit="diamonds"],
-.freecell-card[data-card-suit="hearts"],
-.freecell-drag-card.red,
-.freecell-motion-card.red {
-  color: var(--game-card-red) !important;
-}
-
-.freecell-card.black,
-.freecell-card[data-card-suit="clubs"],
-.freecell-card[data-card-suit="spades"],
-.freecell-drag-card.black,
-.freecell-motion-card.black {
-  color: var(--game-card-black) !important;
-}
-
-.freecell-board .freecell-card.selected,
-.freecell-board .freecell-card.selected:hover {
-  border-color: var(--game-card-accent) !important;
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--game-card-accent) 38%, transparent), 0 9px 20px color-mix(in srgb, var(--game-table-deep) 58%, transparent) !important;
-}
-
-.freecell-slot.freecell-drop-target,
-.freecell-column.freecell-drop-target::before {
-  border-color: var(--game-card-accent) !important;
-  background-color: color-mix(in srgb, var(--game-card-accent) 13%, transparent) !important;
-  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--game-card-accent) 22%, transparent) !important;
-}
-
 #subview-dashboard {
   gap: 24px !important;
-}
-
-@media screen and (max-width: 980px) {
-  .freecell-game-shell {
-    overflow-x: auto;
-    overscroll-behavior-inline: contain;
-  }
-
-  .freecell-gamebar,
-  .freecell-statusbar,
-  .freecell-game-shell .freecell-board {
-    min-width: 820px;
-  }
-
-  .freecell-game-shell .freecell-board {
-    --card-width: 82px;
-    --card-step: 42px;
-    overflow: visible;
-  }
 }
 
 @media screen and (max-width: 720px) {
@@ -5209,184 +4787,6 @@ body::before {
   margin-left: auto !important;
 }
 
-/* FreeCell card and table visuals use theme-provided semantic tokens. */
-.freecell-view {
-  overflow: hidden;
-}
-
-.freecell-game-shell {
-  max-width: 100%;
-  overflow: hidden;
-  border-color: var(--border-light);
-  background: var(--game-table-deep);
-}
-
-.freecell-gamebar {
-  background:
-    linear-gradient(90deg, color-mix(in srgb, var(--game-card) 7%, transparent), transparent 34%),
-    var(--game-table-deep);
-}
-
-.freecell-game-shell .freecell-board {
-  --card-width: clamp(72px, 7.25vw, 102px);
-  --card-height: calc(var(--card-width) * 1.42);
-  --card-step: clamp(38px, calc(var(--card-height) * 0.29), 52px);
-  min-height: 650px;
-  background:
-    radial-gradient(circle at 20% 8%, color-mix(in srgb, var(--game-card) 8%, transparent), transparent 27%),
-    radial-gradient(circle at 82% 0%, color-mix(in srgb, var(--game-card) 5%, transparent), transparent 22%),
-    linear-gradient(145deg, var(--game-table), var(--game-table-deep));
-  color: var(--game-card);
-}
-
-.freecell-zone-title,
-.freecell-slot-label,
-.freecell-column-empty,
-.freecell-zone-divider {
-  color: color-mix(in srgb, var(--game-card) 58%, transparent);
-}
-
-.freecell-slot {
-  border-color: color-mix(in srgb, var(--game-card) 33%, transparent);
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--game-table-deep) 78%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--game-card) 7%, transparent);
-}
-
-.freecell-column::before {
-  border-color: color-mix(in srgb, var(--game-card) 20%, transparent);
-  border-radius: 10px;
-}
-
-.freecell-empty-mark,
-.freecell-foundation-mark {
-  color: color-mix(in srgb, var(--game-card) 24%, transparent);
-}
-
-.freecell-board .freecell-card,
-.freecell-drag-card,
-.freecell-motion-card {
-  border: 1px solid var(--game-card-border) !important;
-  border-radius: 10px !important;
-  background:
-    linear-gradient(135deg, color-mix(in srgb, var(--game-card) 96%, transparent), color-mix(in srgb, var(--game-card) 82%, var(--game-card-black)) 145%),
-    var(--game-card) !important;
-  box-shadow: 0 5px 12px color-mix(in srgb, var(--game-table-deep) 48%, transparent) !important;
-}
-
-.freecell-board .freecell-card:hover,
-.freecell-board .freecell-card:focus-visible {
-  border-color: color-mix(in srgb, var(--game-card-border) 60%, var(--game-card-black)) !important;
-  box-shadow: 0 8px 18px color-mix(in srgb, var(--game-table-deep) 58%, transparent) !important;
-  filter: brightness(1.02);
-}
-
-.freecell-card.red,
-.freecell-card[data-card-suit="diamonds"],
-.freecell-card[data-card-suit="hearts"],
-.freecell-drag-card.red,
-.freecell-motion-card.red {
-  color: var(--game-card-red) !important;
-}
-
-.freecell-card.black,
-.freecell-card[data-card-suit="clubs"],
-.freecell-card[data-card-suit="spades"],
-.freecell-drag-card.black,
-.freecell-motion-card.black {
-  color: var(--game-card-black) !important;
-}
-
-.freecell-board .freecell-card.selected,
-.freecell-board .freecell-card.selected:hover {
-  border-color: var(--game-card-accent) !important;
-  box-shadow:
-    0 0 0 3px color-mix(in srgb, var(--game-card-accent) 38%, transparent),
-    0 9px 20px color-mix(in srgb, var(--game-table-deep) 58%, transparent) !important;
-}
-
-.freecell-card-corner {
-  left: 7px;
-  gap: 1px;
-  flex-direction: column;
-  line-height: 0.9;
-}
-
-.freecell-card-corner-top {
-  top: 7px;
-}
-
-.freecell-card-corner-bottom {
-  right: 7px;
-  bottom: 7px;
-  left: auto;
-}
-
-.freecell-card-corner b {
-  font-size: clamp(17px, calc(var(--card-width) * 0.23), 24px);
-}
-
-.freecell-card-corner i {
-  font-size: clamp(14px, calc(var(--card-width) * 0.19), 20px);
-}
-
-.freecell-card-center {
-  position: absolute;
-  inset: 21% 19%;
-  display: grid;
-  place-items: center;
-  overflow: hidden;
-  border-radius: 8px;
-}
-
-.freecell-card-figure {
-  position: relative;
-  z-index: 2;
-  font-family: Georgia, 'Times New Roman', serif;
-  font-size: calc(var(--card-width) * 0.44);
-  font-weight: 700;
-  line-height: 1;
-}
-
-.freecell-card-watermark {
-  position: absolute;
-  font-family: Georgia, 'Times New Roman', serif;
-  font-size: calc(var(--card-width) * 0.92);
-  opacity: 0.055;
-  transform: rotate(-12deg);
-}
-
-.freecell-card.court-card .freecell-card-center {
-  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
-  background:
-    linear-gradient(135deg, color-mix(in srgb, currentColor 8%, transparent), transparent 52%),
-    color-mix(in srgb, var(--game-card) 96%, currentColor);
-}
-
-.freecell-card.court-card .freecell-card-figure {
-  font-size: calc(var(--card-width) * 0.48);
-  text-shadow: 1px 1px 0 color-mix(in srgb, var(--game-card) 80%, transparent);
-}
-
-.freecell-drag-ghost {
-  filter: drop-shadow(0 16px 20px color-mix(in srgb, var(--game-table-deep) 62%, transparent));
-}
-
-.freecell-slot.freecell-drop-target,
-.freecell-column.freecell-drop-target::before {
-  border-color: var(--game-card-accent) !important;
-  background-color: color-mix(in srgb, var(--game-card-accent) 13%, transparent) !important;
-  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--game-card-accent) 22%, transparent) !important;
-}
-
-.freecell-statusbar .freecell-message[data-tone="warning"] {
-  color: var(--color-warning) !important;
-}
-
-.freecell-statusbar .freecell-message[data-tone="success"] {
-  color: var(--color-success) !important;
-}
-
 /* Final home spacing pass: calm single-column hierarchy. */
 #subview-dashboard {
   gap: 24px !important;
@@ -5425,24 +4825,6 @@ body::before {
 
   .timeline-filter-copy {
     grid-column: 1 / -1;
-  }
-
-  .freecell-game-shell {
-    overflow-x: auto;
-    overscroll-behavior-inline: contain;
-  }
-
-  .freecell-gamebar,
-  .freecell-statusbar,
-  .freecell-game-shell .freecell-board {
-    min-width: 820px;
-  }
-
-  .freecell-game-shell .freecell-board {
-    --card-width: 82px;
-    --card-height: calc(var(--card-width) * 1.42);
-    --card-step: 42px;
-    overflow: visible;
   }
 }
 
@@ -7182,438 +6564,6 @@ textarea:focus,
   .record-reader-actions button { flex: 1 1 calc(50% - 8px); }
 }
 
-/* FreeCell cards are buttons, but must not inherit global button motion. */
-.freecell-board .freecell-card {
-  min-height: 0 !important;
-  padding: 0 !important;
-  border: 1px solid #d8dee6 !important;
-  border-radius: 9px !important;
-  background:
-    linear-gradient(135deg, rgba(255,255,255,0.96), rgba(255,255,255,0.46) 38%, transparent 39%),
-    repeating-linear-gradient(45deg, rgba(15,23,42,0.018) 0 1px, transparent 1px 4px),
-    #fff !important;
-  box-shadow: 0 4px 10px rgba(1, 22, 17, 0.22) !important;
-  line-height: normal !important;
-  transform: translateX(-50%) !important;
-  transition: border-color 120ms ease, box-shadow 120ms ease, filter 120ms ease !important;
-  will-change: filter;
-  touch-action: none;
-}
-
-.freecell-board .freecell-card:hover,
-.freecell-board .freecell-card:active,
-.freecell-board .freecell-card:focus-visible {
-  transform: translateX(-50%) !important;
-  background:
-    linear-gradient(135deg, rgba(255,255,255,0.98), rgba(255,255,255,0.52) 38%, transparent 39%),
-    repeating-linear-gradient(45deg, rgba(15,23,42,0.018) 0 1px, transparent 1px 4px),
-    #fff !important;
-  border-color: #b7c2cf !important;
-  box-shadow: 0 6px 14px rgba(1, 22, 17, 0.28) !important;
-  filter: brightness(1.015);
-}
-
-.freecell-board .freecell-card.selected,
-.freecell-board .freecell-card.selected:hover {
-  transform: translateX(-50%) !important;
-  border-color: #ffd166 !important;
-  box-shadow: 0 0 0 3px rgba(255,209,102,0.38), 0 6px 14px rgba(1,22,17,0.28) !important;
-  filter: none;
-}
-
-.freecell-card > * { pointer-events: none; }
-
-.freecell-board .freecell-card.dragging {
-  opacity: 0.48;
-  filter: saturate(0.72);
-}
-
-.freecell-drag-ghost {
-  position: fixed !important;
-  z-index: 20000 !important;
-  margin: 0 !important;
-  pointer-events: none !important;
-  transform: rotate(0.8deg);
-  filter: drop-shadow(0 15px 18px rgba(3, 21, 17, 0.34));
-}
-
-.freecell-drag-card {
-  position: absolute;
-  left: 0;
-  margin: 0 !important;
-  padding: 0 !important;
-  transform: none !important;
-  border: 1px solid #d8dee6 !important;
-  border-radius: 9px !important;
-  background:
-    linear-gradient(135deg, rgba(255,255,255,0.96), rgba(255,255,255,0.46) 38%, transparent 39%),
-    repeating-linear-gradient(45deg, rgba(15,23,42,0.018) 0 1px, transparent 1px 4px),
-    #fff !important;
-  pointer-events: none !important;
-  box-shadow: 0 4px 10px rgba(1, 22, 17, 0.24) !important;
-}
-
-.freecell-motion-card {
-  position: fixed !important;
-  margin: 0 !important;
-  padding: 0 !important;
-  transform: none !important;
-  border: 1px solid #d8dee6 !important;
-  border-radius: 9px !important;
-  background:
-    linear-gradient(135deg, rgba(255,255,255,0.96), rgba(255,255,255,0.46) 38%, transparent 39%),
-    repeating-linear-gradient(45deg, rgba(15,23,42,0.018) 0 1px, transparent 1px 4px),
-    #fff !important;
-  pointer-events: none !important;
-  box-shadow: 0 12px 24px rgba(3, 21, 17, 0.30) !important;
-}
-
-.freecell-drag-card.red,
-.freecell-motion-card.red { color: #d71936 !important; }
-.freecell-drag-card.black,
-.freecell-motion-card.black { color: #12151c !important; }
-
-.freecell-card-arriving {
-  opacity: 0 !important;
-}
-
-.freecell-slot.freecell-drop-target,
-.freecell-column.freecell-drop-target::before {
-  border-color: #ffd166 !important;
-  background-color: rgba(255, 209, 102, 0.10) !important;
-  box-shadow: inset 0 0 0 2px rgba(255, 209, 102, 0.16) !important;
-}
-
-.freecell-slot,
-.freecell-column::before {
-  transition: border-color 120ms ease, background-color 120ms ease, box-shadow 120ms ease;
-}
-
-.freecell-slot:hover {
-  border-color: rgba(255,255,255,0.42);
-  background-color: rgba(255,255,255,0.055);
-  box-shadow: inset 0 0 0 1px rgba(255,255,255,0.08);
-}
-
-.freecell-column:hover::before {
-  border-color: rgba(255,255,255,0.28);
-  background-color: rgba(255,255,255,0.025);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .freecell-motion-card { display: none !important; }
-}
-
-/* FreeCell layout: keep controls compact so the table remains the focal point. */
-.freecell-view {
-  width: 100%;
-  max-width: 1500px !important;
-}
-
-.freecell-game-shell {
-  overflow: visible;
-  border: 1px solid #cbd8d4;
-  border-radius: 16px;
-  background: #0a493b;
-  box-shadow: 0 18px 42px rgba(15, 23, 42, 0.12);
-}
-
-.freecell-gamebar {
-  position: relative;
-  z-index: 20;
-  display: grid;
-  grid-template-columns: minmax(190px, 0.75fr) minmax(330px, 1.4fr) auto;
-  align-items: center;
-  gap: 18px;
-  min-height: 72px;
-  padding: 10px 16px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 15px 15px 0 0;
-  background:
-    linear-gradient(90deg, rgba(255,255,255,0.055), transparent 32%),
-    #103f35;
-  color: #fff;
-}
-
-.freecell-game-title {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  gap: 11px;
-}
-
-.freecell-game-mark {
-  display: grid;
-  flex: 0 0 42px;
-  width: 42px;
-  height: 42px;
-  place-items: center;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  border-radius: 11px;
-  background: rgba(255, 255, 255, 0.08);
-  color: #f3d88e;
-  font-family: Georgia, 'Times New Roman', serif;
-  font-size: 25px;
-  box-shadow: inset 0 1px 0 rgba(255,255,255,0.10);
-}
-
-.freecell-game-title .freecell-kicker {
-  margin: 0 0 2px;
-  color: rgba(255,255,255,0.50);
-  font-size: 9px;
-  letter-spacing: 0.2em;
-}
-
-.freecell-game-title h1 {
-  margin: 0;
-  color: #fff;
-  font-family: Georgia, 'Times New Roman', serif;
-  font-size: 22px;
-  font-weight: 700;
-  line-height: 1.05;
-  letter-spacing: 0.02em;
-}
-
-.freecell-gamebar .freecell-toolbar-main {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  flex-wrap: nowrap;
-  gap: 6px;
-}
-
-.freecell-gamebar .freecell-toolbar-main button {
-  min-height: 34px !important;
-  margin: 0 !important;
-  padding: 0 13px !important;
-  border: 1px solid rgba(255, 255, 255, 0.16) !important;
-  border-radius: 7px !important;
-  background: rgba(255, 255, 255, 0.075) !important;
-  color: rgba(255, 255, 255, 0.88) !important;
-  box-shadow: none !important;
-  font-size: 12px !important;
-  font-weight: 750;
-}
-
-.freecell-gamebar .freecell-toolbar-main button:hover {
-  border-color: rgba(255, 255, 255, 0.28) !important;
-  background: rgba(255, 255, 255, 0.13) !important;
-  color: #fff !important;
-}
-
-.freecell-gamebar .freecell-toolbar-main .freecell-action-primary {
-  border-color: #e2c573 !important;
-  background: #e2c573 !important;
-  color: #17372f !important;
-}
-
-.freecell-gamebar .freecell-toolbar-main .freecell-action-primary:hover {
-  border-color: #f0d98f !important;
-  background: #f0d98f !important;
-  color: #102c26 !important;
-}
-
-.freecell-gamebar .freecell-toolbar-main button:disabled {
-  opacity: 0.48;
-}
-
-.freecell-gamebar .freecell-head-stats {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 0;
-}
-
-.freecell-gamebar .freecell-head-stats > div {
-  display: grid;
-  min-width: 68px;
-  gap: 2px;
-  padding: 2px 12px;
-  border: 0;
-  border-left: 1px solid rgba(255,255,255,0.14);
-  border-radius: 0;
-  background: transparent;
-  text-align: right;
-}
-
-.freecell-gamebar .freecell-head-stats span {
-  color: rgba(255,255,255,0.46);
-  font-size: 9px;
-  font-weight: 750;
-  letter-spacing: 0.08em;
-}
-
-.freecell-gamebar .freecell-head-stats strong {
-  color: #fff;
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-  font-size: 17px;
-  font-weight: 750;
-  font-variant-numeric: tabular-nums;
-}
-
-.freecell-statusbar {
-  position: relative;
-  z-index: 30;
-  display: flex;
-  min-height: 38px;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 0 14px;
-  border-bottom: 1px solid #d9e2df;
-  background: #f7faf9;
-}
-
-.freecell-statusbar .freecell-message {
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  padding: 0;
-  overflow: hidden;
-  color: #66756f;
-  font-size: 11px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.freecell-statusbar .freecell-message.show {
-  transform: none;
-  color: #263b35;
-}
-
-.freecell-utility-actions {
-  display: flex;
-  align-items: center;
-  flex: 0 0 auto;
-  gap: 4px;
-}
-
-.freecell-shortcuts {
-  margin-right: 5px;
-  color: #94a19d;
-  font-size: 10px;
-  white-space: nowrap;
-}
-
-.freecell-utility-actions > button,
-.freecell-options-menu > summary {
-  display: inline-flex;
-  min-height: 26px !important;
-  align-items: center;
-  margin: 0 !important;
-  padding: 0 8px !important;
-  border: 0 !important;
-  border-radius: 6px !important;
-  background: transparent !important;
-  color: #53655f !important;
-  box-shadow: none !important;
-  cursor: pointer;
-  font-size: 11px !important;
-  font-weight: 700;
-  list-style: none;
-}
-
-.freecell-utility-actions > button:hover,
-.freecell-options-menu > summary:hover,
-.freecell-options-menu[open] > summary {
-  background: #e8efed !important;
-  color: #174f41 !important;
-}
-
-.freecell-options-menu {
-  position: relative;
-}
-
-.freecell-options-menu > summary::-webkit-details-marker {
-  display: none;
-}
-
-.freecell-options-menu > summary::after {
-  content: "";
-  width: 5px;
-  height: 5px;
-  margin-left: 6px;
-  transform: rotate(45deg) translateY(-1px);
-  border-right: 1px solid currentColor;
-  border-bottom: 1px solid currentColor;
-}
-
-.freecell-options-menu[open] > summary::after {
-  transform: rotate(225deg) translate(-1px, -1px);
-}
-
-.freecell-options-menu .freecell-toolbar-side {
-  position: absolute;
-  top: calc(100% + 7px);
-  right: 0;
-  display: grid;
-  width: 218px;
-  gap: 3px;
-  padding: 8px;
-  border: 1px solid #d5dfdc;
-  border-radius: 10px;
-  background: #fff;
-  box-shadow: 0 16px 34px rgba(15, 23, 42, 0.18);
-}
-
-.freecell-options-menu .freecell-option {
-  display: grid;
-  grid-template-columns: 18px minmax(0, 1fr);
-  min-height: 34px;
-  align-items: center;
-  gap: 8px;
-  padding: 0 8px;
-  border-radius: 6px;
-  color: #344a43;
-  cursor: pointer;
-  font-size: 12px;
-  font-weight: 650;
-}
-
-.freecell-options-menu .freecell-option:hover {
-  background: #f0f5f3;
-}
-
-.freecell-options-menu .freecell-option input {
-  width: 15px;
-  height: 15px;
-  accent-color: #18735d;
-}
-
-.freecell-game-shell .freecell-board {
-  min-height: 620px;
-  padding: 18px 20px 22px;
-  border: 0;
-  border-radius: 0 0 15px 15px;
-  box-shadow: inset 0 1px 0 rgba(255,255,255,0.08), inset 0 -24px 72px rgba(0,0,0,0.15);
-}
-
-.freecell-game-shell .freecell-top-row {
-  margin-bottom: 25px;
-}
-
-@media screen and (max-width: 1180px) {
-  .freecell-gamebar {
-    grid-template-columns: minmax(165px, 0.65fr) minmax(300px, 1fr) auto;
-    gap: 10px;
-    padding-inline: 12px;
-  }
-
-  .freecell-game-mark { display: none; }
-  .freecell-gamebar .freecell-toolbar-main button { padding-inline: 10px !important; }
-  .freecell-gamebar .freecell-head-stats > div { min-width: 59px; padding-inline: 9px; }
-  .freecell-shortcuts { display: none; }
-}
-
-@media screen and (max-width: 900px) {
-  .freecell-game-shell { overflow-x: auto; }
-  .freecell-gamebar,
-  .freecell-statusbar,
-  .freecell-game-shell .freecell-board { min-width: 760px; }
-  .freecell-gamebar { grid-template-columns: 170px minmax(320px, 1fr) auto; }
-  .freecell-game-shell .freecell-board { overflow: visible; }
-}
-
 /* Calendar-inspired workspace shell. All colors remain theme-token driven. */
 .custom-titlebar {
   height: 34px;
@@ -8076,89 +7026,6 @@ textarea:focus,
   box-shadow: 0 12px 32px color-mix(in srgb, var(--text-main) 5%, transparent) !important;
 }
 
-/* FreeCell chrome follows the active theme; card suit colors remain semantic. */
-.freecell-game-shell {
-  border-color: var(--border-light);
-  background: color-mix(in srgb, var(--color-primary) 44%, var(--text-main));
-  box-shadow: 0 18px 42px color-mix(in srgb, var(--text-main) 14%, transparent);
-}
-
-.freecell-gamebar {
-  border-bottom-color: color-mix(in srgb, var(--color-text-inverse) 14%, transparent);
-  background:
-    linear-gradient(90deg, color-mix(in srgb, var(--color-text-inverse) 6%, transparent), transparent 32%),
-    color-mix(in srgb, var(--color-primary) 32%, var(--text-main));
-}
-
-.freecell-game-mark {
-  border-color: color-mix(in srgb, var(--color-text-inverse) 18%, transparent);
-  background: color-mix(in srgb, var(--color-text-inverse) 8%, transparent);
-  color: color-mix(in srgb, var(--color-primary) 35%, var(--color-text-inverse));
-}
-
-.freecell-gamebar .freecell-toolbar-main .freecell-action-primary,
-.freecell-gamebar .freecell-toolbar-main .freecell-action-primary:hover {
-  border-color: var(--color-primary) !important;
-  background: var(--color-primary) !important;
-  color: var(--color-text-inverse) !important;
-}
-
-.freecell-statusbar {
-  border-bottom-color: var(--border-light);
-  background: var(--color-surface-soft);
-}
-
-.freecell-statusbar .freecell-message,
-.freecell-shortcuts {
-  color: var(--text-muted);
-}
-
-.freecell-statusbar .freecell-message.show,
-.freecell-utility-actions > button,
-.freecell-options-menu > summary {
-  color: var(--text-secondary) !important;
-}
-
-.freecell-utility-actions > button:hover,
-.freecell-options-menu > summary:hover,
-.freecell-options-menu[open] > summary {
-  background: var(--overlay-hover) !important;
-  color: var(--color-primary) !important;
-}
-
-.freecell-options-menu .freecell-toolbar-side {
-  border-color: var(--border-light);
-  background: var(--bg-elevated);
-  box-shadow: 0 16px 34px color-mix(in srgb, var(--text-main) 18%, transparent);
-}
-
-.freecell-options-menu .freecell-option {
-  color: var(--text-secondary);
-}
-
-.freecell-options-menu .freecell-option:hover {
-  background: var(--overlay-hover);
-}
-
-.freecell-options-menu .freecell-option input {
-  accent-color: var(--color-primary);
-}
-
-.freecell-game-shell .freecell-board {
-  background:
-    radial-gradient(circle at 18% 12%, color-mix(in srgb, var(--color-text-inverse) 9%, transparent), transparent 24%),
-    radial-gradient(circle at 80% 2%, color-mix(in srgb, var(--color-text-inverse) 5%, transparent), transparent 22%),
-    linear-gradient(
-      145deg,
-      color-mix(in srgb, var(--color-primary) 64%, var(--text-main)),
-      color-mix(in srgb, var(--color-primary) 42%, var(--text-main)) 52%,
-      color-mix(in srgb, var(--color-primary) 27%, var(--text-main))
-    );
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--color-text-inverse) 10%, transparent),
-    inset 0 -24px 72px color-mix(in srgb, var(--text-main) 18%, transparent);
-}
-
 @media screen and (max-width: 760px) {
   #workspace-view .main-content > .subview:not(#subview-dashboard) {
     padding: 20px 14px 64px;
@@ -8357,33 +7224,6 @@ textarea:focus,
   white-space: nowrap;
 }
 
-.freecell-view { overflow: hidden; }
-.freecell-game-shell { max-width: 100%; overflow: hidden; border-color: var(--border-light); background: var(--game-table-deep); }
-.freecell-gamebar { background: linear-gradient(90deg, color-mix(in srgb, var(--game-card) 7%, transparent), transparent 34%), var(--game-table-deep); }
-.freecell-game-shell .freecell-board {
-  --card-width: clamp(72px, 7.25vw, 102px);
-  --card-height: calc(var(--card-width) * 1.42);
-  --card-step: clamp(38px, calc(var(--card-height) * 0.29), 52px);
-  min-height: 650px;
-  background: radial-gradient(circle at 20% 8%, color-mix(in srgb, var(--game-card) 8%, transparent), transparent 27%), linear-gradient(145deg, var(--game-table), var(--game-table-deep));
-}
-.freecell-board .freecell-card, .freecell-drag-card, .freecell-motion-card {
-  border-color: var(--game-card-border) !important;
-  background: linear-gradient(135deg, color-mix(in srgb, var(--game-card) 96%, transparent), color-mix(in srgb, var(--game-card) 82%, var(--game-card-black)) 145%), var(--game-card) !important;
-  box-shadow: 0 5px 12px color-mix(in srgb, var(--game-table-deep) 48%, transparent) !important;
-}
-.freecell-card.red, .freecell-card[data-card-suit="diamonds"], .freecell-card[data-card-suit="hearts"], .freecell-drag-card.red, .freecell-motion-card.red { color: var(--game-card-red) !important; }
-.freecell-card.black, .freecell-card[data-card-suit="clubs"], .freecell-card[data-card-suit="spades"], .freecell-drag-card.black, .freecell-motion-card.black { color: var(--game-card-black) !important; }
-.freecell-board .freecell-card.selected, .freecell-board .freecell-card.selected:hover {
-  border-color: var(--game-card-accent) !important;
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--game-card-accent) 38%, transparent), 0 9px 20px color-mix(in srgb, var(--game-table-deep) 58%, transparent) !important;
-}
-.freecell-slot.freecell-drop-target, .freecell-column.freecell-drop-target::before {
-  border-color: var(--game-card-accent) !important;
-  background-color: color-mix(in srgb, var(--game-card-accent) 13%, transparent) !important;
-  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--game-card-accent) 22%, transparent) !important;
-}
-
 #subview-dashboard { gap: 24px !important; }
 
 /* Keep the dashboard workflow in the same order as the underlying business flow. */
@@ -8397,12 +7237,6 @@ textarea:focus,
 #subview-dashboard .today-section { order: 8; }
 #subview-dashboard .completed-todos-section { order: 9; }
 #subview-dashboard .legacy-hidden-list { order: 10; }
-
-@media screen and (max-width: 980px) {
-  .freecell-game-shell { overflow-x: auto; overscroll-behavior-inline: contain; }
-  .freecell-gamebar, .freecell-statusbar, .freecell-game-shell .freecell-board { min-width: 820px; }
-  .freecell-game-shell .freecell-board { --card-width: 82px; --card-step: 42px; overflow: visible; }
-}
 
 /* Tauri's minimum window width is 800px, so the compact shell must engage above it. */
 @media screen and (max-width: 860px) {
@@ -9089,13 +7923,11 @@ textarea:focus,
    原状：页面标题在 8053 行用 Georgia 衬线，同一页正文用系统无衬线，
    kicker 又是全大写小字 —— 三套语言并存，是"界面不像一个整体"的主要来源。
    注意必须匹配到 8051 行那条真实来源（`> .subview:not(#subview-dashboard) > h1`），
-   只写 `.subview-page-head h1` 是压不住的。
-   牌桌上的扑克牌面（.freecell-card-*）保留 Georgia，那是牌面语义，不属于 UI 字体。 */
+   只写 `.subview-page-head h1` 是压不住的。 */
 .subview-page-head h1,
 #workspace-view .main-content > .subview:not(#subview-dashboard) > h1,
 #subview-dashboard .dashboard-title-copy h1,
-.dashboard-side-head h2,
-.freecell-game-title h1 {
+.dashboard-side-head h2{
   font-family: var(--ui-title-font) !important;
   font-weight: 700 !important;
   letter-spacing: -0.02em !important;
@@ -9375,8 +8207,7 @@ textarea:focus,
 
 /* --- 6. 空态与占位统一：居中、安静、不抢注意力 --- */
 .inbox-empty,
-.notes-pane-empty,
-.freecell-history-empty {
+.notes-pane-empty{
   border: 1px dashed var(--border-light) !important;
   border-radius: var(--ui-radius-md) !important;
   background: transparent !important;
@@ -13105,7 +11936,8 @@ input.sh-width-input { height: 24px !important; }
 .sh-table .sh-cell .ft-att-group.is-multi .ft-att-more {
   position: absolute !important;
   top: 5px !important;
-  right: 5px !important;
+  left: 5px !important;
+  right: auto !important;
   z-index: 2 !important;
   box-sizing: border-box !important;
   min-width: 24px !important;
@@ -17197,4 +16029,125 @@ body.cmdk-open { overflow: hidden !important; }
 
 #rec-table-pane .table-view-root {
   min-height: 360px;
+}
+
+/* =========================================================================
+   17) 附件一格一个主位（2026-12-11，Sir 定）
+   一格只画「最先加入」的那一个附件（数组顺序 = 加入顺序），
+   其余只留一个 +N 计数，不区分图片还是文件 —— 用户要的是「还有几个东西」。
+   灯箱从数据里翻全组，文件页是「图标 + 文件名」卡片，不再被跳过。
+
+   +N 的位置分两种，因为主位的形状差太多：
+     · 主位是图 → 压在图的左上角（图上放得下 24×20 的角标）；
+     · 主位是文件胶囊（只有 22px 高）→ 排在胶囊**前面**当一个小计数块。
+       压在胶囊上会把图标和半个文件名盖掉 —— 这就是 2026-12-11 那条
+       「卡片·＋压在文件胶囊上（重叠 238px²）」的病因，别再叠回去。
+   ========================================================================= */
+
+.sh-table .sh-cell .ft-file-list.is-multi {
+  position: relative !important;
+}
+
+.sh-table .sh-cell .ft-file-list.is-multi > .ft-att-more {
+  position: static !important;
+  flex: none !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  box-sizing: border-box !important;
+  min-width: 24px !important;
+  height: 20px !important;
+  padding: 0 7px !important;
+  border-radius: 10px !important;
+  background: var(--overlay-medium, rgba(120, 130, 150, .16)) !important;
+  color: var(--text-secondary) !important;
+  font-size: 10.5px !important;
+  font-weight: 600 !important;
+  line-height: 1 !important;
+  pointer-events: none !important;
+}
+
+/* --- 灯箱：文件页 --- */
+/* img 用 hidden 属性切走，但 .sh-lightbox-figure img 有自己的 display 语境，
+   UA 的 [hidden]{display:none} 权重不够，这里显式写死。 */
+.sh-lightbox-figure > .sh-lightbox-stage > img.sh-lightbox-img[hidden] {
+  display: none !important;
+}
+
+.sh-lightbox .sh-lightbox-stage > .sh-lightbox-file {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 14px !important;
+  width: min(460px, 100%) !important;
+  max-width: 100% !important;
+  padding: 44px 36px !important;
+  border: 1px solid rgba(255, 255, 255, .16) !important;
+  border-radius: 16px !important;
+  background: rgba(255, 255, 255, .06) !important;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, .35) !important;
+  box-sizing: border-box !important;
+  cursor: default !important;
+}
+
+.sh-lightbox .sh-lightbox-stage > .sh-lightbox-file[hidden] { display: none !important; }
+
+/* 选择器必须带 .sh-lightbox 这一层：v3 有一条全局 `body[data-ui="v3"] .wr-icon`
+   （16px / 15px !important，特异性 0,2,1），只写 `.sh-lightbox-file .wr-icon`（0,2,0）
+   压不住它 —— 图标会被按 15px 画，看起来像一个不明所以的小黑点。 */
+.sh-lightbox .sh-lightbox-file .wr-icon {
+  width: 54px !important;
+  height: 54px !important;
+  stroke-width: 1.4 !important;
+  color: rgba(255, 255, 255, .82) !important;
+}
+
+.sh-lightbox-file-name {
+  max-width: 100% !important;
+  color: #fff !important;
+  font-size: 15px !important;
+  font-weight: 600 !important;
+  line-height: 1.5 !important;
+  text-align: center !important;
+  word-break: break-all !important;
+}
+
+.sh-lightbox-file-hint {
+  color: rgba(255, 255, 255, .46) !important;
+  font-size: 12px !important;
+  line-height: 1.5 !important;
+  text-align: center !important;
+}
+
+/* 文件页没有缩放：工具条留着只会误导（点了一点反应都没有）。
+   用 visibility 而不是 display —— 不写 display !important 是本项目的硬规矩。 */
+.sh-lightbox.is-file .sh-lightbox-tools {
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
+/* 表格只留主位：组内第一项以外全折起来（is-folded 按全局加入顺序打，
+   所以「第一个文件」在主位是图片时也会被折起来，表格里永远只有一个附件占地方）。
+   卡片要展开它们，那条覆盖写在 styles-v6.css。 */
+.sh-table .sh-cell .ft-att-thumb.is-folded,
+.sh-table .sh-cell .ft-file-chip.is-folded {
+  display: none !important;
+}
+
+/* 折叠项在 DOM 里，但别让它们参与 tab 顺序 / 被读屏念出来 */
+.sh-table .sh-cell .ft-file-chip.is-folded,
+.sh-table .sh-cell .ft-att-thumb.is-folded {
+  pointer-events: none !important;
+}
+
+/* =========================================================================
+   18) 浮层要压过灯箱（2026-12-11 修）
+   灯箱 z-index 3200，而 .sh-pop 只有 2750 —— 从灯箱里右键附件弹出的菜单
+   **确实生成了，但整个被灯箱盖住**，用户看到的就是「右键没反应」。
+   抽屉（2710）在浮层下面，所以从抽屉弹菜单一直是对的，只有灯箱这一层是漏的。
+   压到 3300：高过灯箱，仍低于模态（4100 / 9000+）。
+   ========================================================================= */
+.sh-pop.sh-pop {
+  z-index: 3300 !important;
 }

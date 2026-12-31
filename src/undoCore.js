@@ -114,6 +114,22 @@ export function createUndoStack(options = {}) {
     notify();
   }
 
+  /**
+   * 连撤 / 连重 n 步（Excel 的历史下拉：点第 k 条 = 撤掉它上面那几步）。
+   * 中途某一步抛错就停下：历史是一条线，跳过失败那步继续撤会把顺序搅乱。
+   * @returns {Promise<number>} 实际成功了几步
+   */
+  async function stepMany(count, pick) {
+    const total = Math.max(0, Math.trunc(Number(count) || 0));
+    let done = 0;
+    while (done < total) {
+      const entry = await pick();
+      if (!entry) break;
+      done += 1;
+    }
+    return done;
+  }
+
   function subscribe(fn) {
     if (typeof fn !== 'function') return () => {};
     listeners.add(fn);
@@ -124,6 +140,8 @@ export function createUndoStack(options = {}) {
     push,
     undo,
     redo,
+    undoMany: count => stepMany(count, undo),
+    redoMany: count => stepMany(count, redo),
     clear,
     subscribe,
     get canUndo() { return past.length > 0; },
@@ -132,6 +150,8 @@ export function createUndoStack(options = {}) {
     get applying() { return applying; },
     /** 测试与调试用：只看不摸 */
     peek: () => past.map(entry => ({ label: entry.label, at: entry.at, merged: entry.merged || 1 })),
+    /** 重做方向同理：**最近的一条在前**（下拉列表要的就是这个顺序） */
+    peekFuture: () => future.slice().reverse().map(entry => ({ label: entry.label, at: entry.at, merged: entry.merged || 1 })),
   };
 }
 

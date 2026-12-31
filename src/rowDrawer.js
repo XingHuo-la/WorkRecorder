@@ -17,7 +17,7 @@
 //   record 是唯一真相表，kind 只是「出生地」，「在不在表里」由 record.sheet_id 决定。
 
 import { escapeHtml } from './htmlUtils.js';
-import { renderCell, parseFieldConfig } from './fieldTypes.js';
+import { renderCell, parseFieldConfig, attachmentGallery } from './fieldTypes.js';
 import { openDrawer, closeAllPanels, openImagePreview } from './sheetPanels.js';
 import { toId } from './recordTree.js';
 import {
@@ -36,10 +36,26 @@ import {
   normalizeRecordIds,
 } from './notesStore.js';
 import { renderMarkdown, extractExcerpt } from './markdown.js';
+// 撤销/重做：卡片里的编辑和表格共用同一条历史线（这是「Ctrl+Z 只有一种期望」的前提）
+import { undoStack } from './undoCore.js';
+import { undoControlsHtml, mountUndoControls } from './undoUi.js';
+import { bindCardKeys } from './cardKeys.js';
 // 关联字段的读法（哪些 id、怎么归一）只认 relationField 一份；
 // 标题与被引用关系走 sheetStore 的批量查询（一条 IN SQL，不在渲染里逐格查库）。
 import { normalizeRelationIds, relationConfig } from './relationField.js';
-import { listRecordBriefs, findBacklinks } from './sheetStore.js';
+import { listRecordBriefs, findBacklinks, loadCardLayout, saveCardLayout } from './sheetStore.js';
+import {
+  defaultCardLayout,
+  layoutFromLegacy,
+  normalizeCardLayout,
+  parseCardLayout,
+  serializeCardLayout,
+  renderCardHtml,
+  pickNameKey,
+  cardLayoutKey,
+  findBlock,
+} from './cardLayout.js';
+import { openCardLayoutEditor } from './cardLayoutEditor.js';
 import { push as pushNav, drop as dropNav, back as backNav } from './navigation.js';
 import { logToFile } from './logger.js';
 
@@ -124,6 +140,32 @@ const state = {
   pendingBody: null,
 };
 
+// 当前挂着的抽屉上下文。撤销/重做是**全局**的，它改完值要通知「正画着这条记录的界面」，
+// 所以这里必须留一个引用；抽屉关了立刻清空（否则会往已摘掉的 DOM 上画）。
+let currentCtx = null;
+
+// 别处改了值（撤销 / 重做 / 宿主补写）→ 卡片自己刷一遍。
+// 以前撤销只改内存 + 重画网格，抽屉里的卡片一直显示老值 —— 用户看到的就是「Ctrl+Z 没反应」。
+window.addEventListener('wr:cells-changed', event => {
+  const ctx = currentCtx;
+  if (!ctx || !state.open || !ctx.el?.isConnected) return;
+  const items = event.detail?.items || [];
+  const mine = items.filter(item => String(item.rowId) === String(ctx.row?.id));
+  if (!mine.length) return;
+  // 正在改某格时不抢：会把用户打到一半的字冲掉
+  if (ctx.el.querySelector('.rd-fields .ft-cell-editing, .rd-fields .ft-inline-input')) return;
+  // 自己也写一遍值：事件的两个监听器（这里 / sheetPage）的注册顺序由 import 顺序决定，
+  // 不能指望「宿主先更新 row 再通知」。写同一个引用，谁先谁后都不影响结果。
+  const values = ctx.row?.values || (ctx.row ? (ctx.row.values = {}) : null);
+  if (values) for (const item of mine) values[item.key] = item.value;
+  // 重画会把节点换掉，焦点跟着丢 —— 记住是哪一格，画完放回去，
+  // 否则连按 Ctrl+Z 时第二下就落在 body 上了（键盘用户会以为撤销只生效一次）。
+  const focusKey = ctx.el.querySelector('.rd-fields .rd-fld-cell:focus')?.dataset?.key || '';
+  renderFieldGrid(ctx);
+  setTitle(ctx, resolveTitle(ctx));
+  if (focusKey) ctx.el.querySelector(`.rd-fields .rd-fld-cell[data-key="${focusKey}"]`)?.focus();
+});
+
 // ==========================================
 // 对外接口
 // ==========================================
@@ -170,6 +212,10 @@ export function openRowDrawer(opts = {}) {
   const handlers = normalizeHandlers(options);
   const preload = options.record && typeof options.record === 'object' ? options.record : null;
   const sheetId = toId(options.sheetId ?? row?.sheet_id ?? preload?.sheet_id);
+  // 卡片布局归属哪张表：调用方（sheetPage）显式给 layoutKey；
+  // 没给时按「预置表 / 自建表」兜底 —— 预置表全应用只有一份布局。
+  const layoutKey = String(options.layoutKey ?? '').trim() || (sheetId ? `sheet:${sheetId}` : 'preset');
+  const tableLabel = String(options.tableLabel ?? '').trim();
   const total = Number(options.total) > 0 ? Number(options.total) : 0;
   const index = Number(options.index) > 0 ? Number(options.index) : 0;
 
@@ -207,6 +253,12 @@ export function openRowDrawer(opts = {}) {
     el: null,
     recordId,
     sheetId,
+    // 卡片布局（表级一份 JSON）。同步先算一份可用的，库里的真值在 hydrate 里补。
+    layoutKey,
+    tableLabel,
+    cardLayout: null,
+    // 卡片当前画出来的字段 key —— 正文区靠它判断「这一列是不是已经画过了」。
+    cardKeys: new Set(),
     row,
     fields,
     visibleFields,
@@ -298,28 +350,26 @@ export function openRowDrawer(opts = {}) {
     titleMenu: null,
   };
 
-  // 先把每个字段的展示参数读进来 —— 大标题取哪一列要看 zone==='title'，
-  // 顺序反了的话「把某列设成标题」不会生效（先按 view 配置算了一遍标题）。
-  for (const field of visibleFields) ctx.fieldLayout.set(field.key, drawerConfigOf(field));
-  const titleBlock = resolveTitleHolder(visibleFields, ctx.fieldLayout, titleField);
-  if (titleBlock) {
-    // 没人把某列设成「标题」时，把这份事实写回显示参数：面板才会把它画进「标题」组。
-    // 否则用户看到的是「网格里没有它、面板说它是信息」，找不到标题在哪。
-    const cfg = ctx.fieldLayout.get(titleBlock.key) || {};
-    if (cfg.zone !== 'title') ctx.fieldLayout.set(titleBlock.key, { ...cfg, zone: 'title' });
-    ctx.titleField = titleBlock;
-    ctx.displayField = titleBlock;
+  // 卡片布局：先给一份**同步**可用的（旧配置迁移 → 默认），库里的真值在 hydrate 里补。
+  // 不 await 一次查询再开抽屉：那会让点击到出画面之间多一个可感知的空档。
+  const nameKey = pickNameKey(visibleFields, ctx.titleField?.key || '');
+  ctx.nameKey = nameKey;
+  ctx.cardLayout = layoutFromLegacy(visibleFields, { nameKey }) || defaultCardLayout(visibleFields, { nameKey });
+  if (nameKey) {
+    const nameField = visibleFields.find(field => field.key === nameKey) || ctx.titleField;
+    if (nameField) {
+      ctx.titleField = nameField;
+      ctx.displayField = nameField;
+    }
   }
-  ctx.bodyBlocks = bodyBlocksOf(visibleFields, ctx.fieldLayout, slotBodyField);
-  ctx.slot.body = ctx.bodyBlocks[0] || null;
+  ctx.slot.body = slotBodyField;
 
   const initialTitle = resolveTitle(ctx);
   const initialKicker = String(options.subtitle ?? '') || defaultKicker(preload);
 
-  // 字段网格的「显示层」编排：先按 field.options.drawer 排顺序 / 藏起来 / 归位置，
-  // 再删与大标题逐字相同的那些格子（只删格子，不删字段），最后排掉已被槽位占用的列。
-  ctx.gridFields = arrangeGridFields(visibleFields, row, initialTitle, ctx.fieldLayout, slotSkipKeys(ctx));
-  ctx.headBlocks = headBlocksOf(visibleFields, ctx.fieldLayout);
+  // 旧网格 / 头部饰框不再参与渲染（卡片接手）。这两个状态只留给兼容判断。
+  ctx.gridFields = [];
+  ctx.headBlocks = [];
 
   const bodyHtml = `
     <div class="rd">
@@ -348,30 +398,30 @@ export function openRowDrawer(opts = {}) {
         <div class="rd-body-fields" data-body-fields></div>
       </section>
 
-      <!-- ③ 字段：.sh-detail 在层 9 变成两列网格，DOM 结构不变。
-           右上角那个滑杆按钮是「显示哪些 / 什么顺序 / 多大」的入口 ——
-           配置存在 field.options.drawer 里（跟着表走，不跟着视图走）。 -->
+      <!-- ③ 字段：分组卡片（见 cardLayout.js）。
+           每个分组 = 一张卡片：标题 / 可折叠 / 1–3 列；每块自己有宽度、字号、标签位置。
+           右上角按钮打开「卡片布局」编辑器（全屏，单独一页）—— 抽屉太窄，拖不动。 -->
       <div class="rd-block rd-fields" data-section="fields"${ctx.visibleFields.length ? '' : ' hidden'}>
         <div class="rd-fields-head">
           <h3 class="rd-h">字段</h3>
           <button type="button" class="rd-fields-cfg" data-fields-config
-                  title="配置字段：显示 / 顺序 / 大小" aria-label="配置字段显示"
+                  title="卡片布局：分组 / 宽度 / 字号" aria-label="打开卡片布局编辑器"
                   aria-expanded="false">
             <svg class="wr-icon" aria-hidden="true"><use href="#ic-sliders"/></svg>
+            <span class="rd-fields-cfg-text">布局</span>
           </button>
         </div>
         <div class="rd-fields-grid" data-fields-grid>
-          ${fieldsHtml(
-            ctx.gridFields,
+          ${renderCardHtml({
+            fields: ctx.visibleFields,
             row,
-            ctx.fieldLayout,
-            ctx.visibleFields.length > 0 &&
-              ctx.visibleFields.every(field => ctx.fieldLayout.get(field.key)?.hidden),
-            ctx.notes,
-            ctx.relationTitles
-          )}
+            layout: ctx.cardLayout,
+            nameKey,
+            titleText: initialTitle,
+            notes: ctx.notes,
+            relationTitles: ctx.relationTitles,
+          })}
         </div>
-        <div class="rd-fieldcfg" data-fieldcfg hidden></div>
       </div>
 
       <!-- ④ 笔记：标题带计数，空态是一行「＋挂一篇笔记」 -->
@@ -434,11 +484,13 @@ export function openRowDrawer(opts = {}) {
       dropNav(navId);
       void flushDrawerBody();
       teardownBodyEditor(ctx);
+      ctx.unbindCardKeys?.();
       teardownNotePanel(ctx);
       closeMenu(ctx);
       closeTitleFieldMenu(ctx);
       state.open = false;
       state.el = null;
+      currentCtx = null;
       handlers.onClose?.();
     },
   });
@@ -453,6 +505,39 @@ export function openRowDrawer(opts = {}) {
   state.token += 1;
   const token = state.token;
   ctx.el = drawer;
+  currentCtx = ctx;
+
+  // 撤销/重做：抽屉开着时表格工具条被遮罩挡住，所以在标题栏右侧再放一组（小号、无下拉）。
+  // 卡片是「改内容」的地方，用户不该为了撤一步先去关抽屉。
+  const headEl = drawer.querySelector('.sh-drawer-head');
+  const closeBtn = headEl?.querySelector('[data-close]');
+  if (headEl && closeBtn) {
+    const holder = document.createElement('div');
+    holder.className = 'rd-undo';
+    holder.innerHTML = undoControlsHtml({ compact: true });
+    headEl.insertBefore(holder, closeBtn);
+    mountUndoControls(holder);
+  }
+
+  // 卡片里的键盘：走格 / Enter 改 / 直接敲字覆盖 / Delete 清空（与表格同语义）
+  if (typeof bindCardKeys === 'function') {
+    ctx.unbindCardKeys = bindCardKeys(drawer.querySelector('[data-fields-grid]'), {
+      onEdit: (cell, opts) => {
+        const key = cell?.dataset?.key;
+        const field = (ctx.visibleFields || []).find(item => item.key === key);
+        if (field) ctx.handlers.onCellClick?.(field, cell, opts || {});
+      },
+      onClear: (cell) => {
+        const key = cell?.dataset?.key;
+        const field = (ctx.visibleFields || []).find(item => item.key === key);
+        if (field) ctx.handlers.onCellClear?.(field, cell);
+      },
+    });
+  }
+
+  // 布局要求「隐藏顶部标题」时首屏就藏好：等异步布局回来再消失会闪一下。
+  const titleNode = drawer.querySelector('.sh-drawer-title');
+  if (titleNode) titleNode.style.display = ctx.cardLayout?.hideHeaderTitle ? 'none' : '';
 
   // 正文基线：首屏只有 preload 那点信息，真正的 record.body 在 applyRecord 里补正。
   // 基线必须在这里重置 —— 上一条记录的正文不能拿来跟这一条比。
@@ -548,12 +633,19 @@ function normalizeHandlers(options) {
     onPrev: pick('onPrev'),
     onNext: pick('onNext'),
     onCellClick: pick('onCellClick'),
+    // 卡片里 Delete / Backspace 清空一格（宿主负责写库 + 登记撤销）
+    onCellClear: pick('onCellClear'),
     // 附件格右下角的「＋」：宿主弹「从剪贴板 / 选择文件」来源菜单。
     // ★ 这两个必须在这里转发 ★ normalizeHandlers 是白名单，漏一个的后果不是报错，
     //   而是点击被 onBodyClick 吃掉、什么也不发生 —— 探针里表现为「点了没反应」。
     onAttachmentAdd: pick('onAttachmentAdd'),
     // 文件小胶囊（只存链接的附件）：宿主弹「定位 / 打开 / 打开方式」
     onFileChip: pick('onFileChip'),
+    // 卡片里的附件：点缩略图看大图、右键出附件菜单。两个都必须在这里转发 ——
+    // 漏了不会报错：点缩略图会走抽屉内部的兜底（能开图，但灯箱里没有右键菜单），
+    // 右键则直接没反应。这就是 Sir 说的「从卡片进去，操作却不一样」。
+    onAttachmentPreview: pick('onAttachmentPreview'),
+    onAttachmentMenu: pick('onAttachmentMenu'),
     // 换「大标题取哪一列」（视图层才有：要写回 view_def.config）
     onTitleFieldPick: pick('onTitleFieldPick'),
     // 槽位换列（标题 / 时间 / 内容）。视图层才有 —— 它写回 view_def.config。
@@ -859,18 +951,30 @@ function refreshBodySection(ctx) {
   if (!block) return;
   const markdown = block.querySelector('[data-body]');
   const fieldsHost = block.querySelector('[data-body-fields]');
-  if (fieldsHost) fieldsHost.innerHTML = bodyBlocksHtml(ctx);
-
-  const hasFields = (ctx.bodyBlocks || []).length > 0;
-  const hasBody = String(ctx.bodySource ?? '').trim() !== '';
   const isSheetRow = (ctx.visibleFields || []).length > 0;
 
-  // 有内容字段时 markdown 一律让位：两段「正文」同时出现，用户分不清哪段是自己要改的。
+  // 表格行：卡片已经把每一列都画过了。预置表的「说明」列就是 record.body，
+  // 正文区再画一遍 = 同一段字出现两次（旧版一直有这个重复，只是没人说清是哪来的）。
+  // 所以表格行不再有独立的正文区；点卡片里的「说明」格照样编辑 record.body。
+  if (isSheetRow) {
+    if (fieldsHost) {
+      fieldsHost.innerHTML = '';
+      fieldsHost.style.display = 'none';
+    }
+    if (markdown) markdown.style.display = 'none';
+    block.style.display = 'none';
+    return;
+  }
+
+  if (fieldsHost) fieldsHost.innerHTML = bodyBlocksHtml(ctx);
+  const hasFields = (ctx.bodyBlocks || []).length > 0;
+  const hasBody = String(ctx.bodySource ?? '').trim() !== '';
+
   // 没有内容字段时才轮到 record.body（日志 / 待办走这条），空着也给入口写字。
   const showMarkdown = hasFields ? false : hasBody || !isSheetRow;
   if (markdown) markdown.style.display = showMarkdown ? '' : 'none';
   if (fieldsHost) fieldsHost.style.display = hasFields ? '' : 'none';
-  // 表格行 + 两样都空 → 整块收起
+  // 两样都空 → 整块收起
   block.style.display = hasFields || showMarkdown ? '' : 'none';
 }
 
@@ -1364,21 +1468,58 @@ function renderFieldGrid(ctx) {
   const block = section(ctx, 'fields');
   const host = block?.querySelector('[data-fields-grid]');
   if (!host) return;
-  // 内容块要跟着排版一起变：「把某列设成内容」之后 bodyBlocks 必须当场重算，
-  // 否则面板改了、正文区还是老样子（而且 slotSkipKeys 会拿旧的算，网格里多出一格）。
-  ctx.bodyBlocks = bodyBlocksOf(ctx.visibleFields, ctx.fieldLayout, ctx.slotBodyField);
-  ctx.slot.body = ctx.bodyBlocks[0] || null;
-  const title = String(ctx.el?.querySelector('.sh-drawer-title')?.textContent ?? '').trim();
-  ctx.gridFields = arrangeGridFields(ctx.visibleFields, ctx.row, title, ctx.fieldLayout, slotSkipKeys(ctx));
-  ctx.headBlocks = headBlocksOf(ctx.visibleFields, ctx.fieldLayout);
-  // 改「展示方式」得让饰框当场搬家：网格、头部行、内容块三边都要重画，不能只画一边
-  renderHeadline(ctx);
-  refreshBodySection(ctx);
-  const anyShown = ctx.visibleFields.some(field => {
-    const cfg = ctx.fieldLayout.get(field.key);
-    return cfg && !cfg.hidden && !cfg.off;
+  const layout = ctx.cardLayout || defaultCardLayout(ctx.visibleFields, { nameKey: ctx.nameKey });
+  ctx.cardLayout = layout;
+  // 顶部标题：布局要它让位时藏起来（命名列会作为普通块进卡片，改名靠点那一块）。
+  const titleEl = ctx.el?.querySelector('.sh-drawer-title');
+  if (titleEl) titleEl.style.display = layout.hideHeaderTitle ? 'none' : '';
+  const titleText = String(titleEl?.textContent ?? '').trim();
+  host.innerHTML = renderCardHtml({
+    fields: ctx.visibleFields,
+    row: ctx.row,
+    layout,
+    nameKey: ctx.nameKey,
+    titleText,
+    notes: ctx.notes,
+    relationTitles: ctx.relationTitles,
   });
-  host.innerHTML = fieldsHtml(ctx.gridFields, ctx.row, ctx.fieldLayout, !anyShown, ctx.notes, ctx.relationTitles);
+  ctx.cardKeys = new Set();
+  for (const sectionItem of layout.sections || []) {
+    for (const item of sectionItem.blocks || []) {
+      if (!item.hidden) ctx.cardKeys.add(item.key);
+    }
+  }
+  refreshBodySection(ctx);
+}
+
+/**
+ * 打开卡片布局编辑器。
+ *
+ * 为什么是整页而不是抽屉里的面板：拖块、拖边界、字号滑杆都要横向空间；
+ * 抽屉最宽 720px，三栏一挤每栏都不可用。编辑器自带草稿层，点「应用」才落库。
+ */
+function openLayoutEditorFor(ctx) {
+  const layout = ctx.cardLayout || defaultCardLayout(ctx.visibleFields, { nameKey: ctx.nameKey });
+  ctx.cardLayout = layout;
+  openCardLayoutEditor({
+    fields: ctx.visibleFields,
+    row: ctx.row,
+    layout,
+    nameKey: ctx.nameKey,
+    tableLabel: ctx.tableLabel || '',
+    hideHeaderTitle: ctx.el?.querySelector('.sh-drawer-title')?.style.display === 'none',
+    onApply: async next => {
+      const normalized = normalizeCardLayout(next, ctx.visibleFields);
+      ctx.cardLayout = normalized;
+      renderFieldGrid(ctx);
+      try {
+        await saveCardLayout(ctx.layoutKey, serializeCardLayout(normalized));
+      } catch (error) {
+        console.warn('[rowDrawer] 卡片布局保存失败', error);
+        showHint(ctx, `布局没存上：${error?.message || error}`);
+      }
+    },
+  });
 }
 
 /**
@@ -1482,6 +1623,7 @@ async function hydrate(ctx, token) {
 
   const jobs = [
     applyRecord(ctx, token),
+    loadCardLayoutFor(ctx, token),
     loadCrumbs(ctx, token),
     loadChildren(ctx, token),
     loadChildSheets(ctx, token),
@@ -1494,6 +1636,29 @@ async function hydrate(ctx, token) {
   results.forEach(result => {
     if (result.status === 'rejected') console.warn('[rowDrawer] 分区加载失败', result.reason);
   });
+}
+
+/**
+ * 读库里的卡片布局。
+ *
+ * 首屏不等它：打开抽屉用的是「旧配置迁移 / 默认布局」，几百毫秒内就被这份真值替换。
+ * 只有真的不同才重画 —— 否则每次打开都要闪一下（还白丢一次焦点）。
+ */
+async function loadCardLayoutFor(ctx, token) {
+  if (!ctx.layoutKey) return;
+  let raw = '';
+  try {
+    raw = await loadCardLayout(ctx.layoutKey);
+  } catch (error) {
+    console.warn('[rowDrawer] 卡片布局读取失败，用默认布局', error);
+    return;
+  }
+  if (token !== state.token) return;
+  if (!raw) return;
+  const next = parseCardLayout(raw, ctx.visibleFields, { nameKey: ctx.nameKey });
+  if (serializeCardLayout(next) === serializeCardLayout(ctx.cardLayout)) return;
+  ctx.cardLayout = next;
+  renderFieldGrid(ctx);
 }
 
 async function applyRecord(ctx, token) {
@@ -1900,6 +2065,20 @@ function bindEvents(ctx) {
   const drawer = ctx.el;
   const bodyEl = drawer.querySelector('.sh-drawer-body');
   bodyEl?.addEventListener('click', event => onBodyClick(ctx, event));
+  // 卡片里的附件右键：缩略图 / 文件胶囊都出一份附件菜单（删除、复制、打开所在文件夹）。
+  // 表格里右键附件也是这套动作，两处靠同一个 ctx.handlers.onAttachmentMenu 转给 sheetPage。
+  // ★ 注意 handler 挂在 ctx.handlers 上，不是 ctx 顶层 ★ 写成 ctx.onAttachmentMenu 不会报错，
+  //   只会静默拿不到函数 → 右键没反应。这正是「表格能右键、卡片不能」的根因。
+  bodyEl?.addEventListener('contextmenu', event => {
+    const el = event.target.closest('img.ft-att-thumb, .ft-file-chip');
+    if (!el) return;
+    const field = ctx.fields?.find(item => item.key === el.closest('.sh-cell')?.dataset?.key);
+    const handler = ctx.handlers?.onAttachmentMenu;
+    if (!field || typeof handler !== 'function') return;
+    event.preventDefault();
+    event.stopPropagation();
+    handler(field, el, { x: event.clientX, y: event.clientY });
+  });
   // 笔记面板的输入框是动态换进来的，用委托绑定（面板重绘后不需要重挂）
   bodyEl?.addEventListener('input', event => onBodyInput(ctx, event));
   bodyEl?.addEventListener('keydown', event => onBodyKeydown(ctx, event));
@@ -1926,20 +2105,42 @@ function bindEvents(ctx) {
 
 function onBodyClick(ctx, event) {
   // ① 附件缩略图 → 灯箱。放在最前面：缩略图在单元格内部，先于「点单元格编辑」命中。
+  // 灯箱里的附件清单由 sheetPage 从**数据**构造（含文件），这里只把「哪一列」告诉它：
+  // 画在卡片上的图只是这一格的一份投影，不是真相。
   const thumb = event.target.closest('img.ft-att-thumb');
   if (thumb) {
-    const cell = thumb.closest('.sh-cell');
-    const gallery = [...(cell?.querySelectorAll('img.ft-att-thumb') || [])].map(img => ({
-      src: img.getAttribute('src'),
-      name: img.getAttribute('alt') || '',
-    }));
-    openImagePreview(thumb.getAttribute('src'), thumb.getAttribute('alt') || '', gallery);
+    const field = ctx.fields?.find(item => item.key === thumb.closest('.sh-cell')?.dataset?.key);
+    if (!field) return;
+    const preview = ctx.handlers?.onAttachmentPreview;
+    if (typeof preview === 'function') {
+      preview(field);
+      return;
+    }
+    // 兜底：抽屉被别的调用方挂起来时（探针、将来的看板），没有表格层的动作集，
+    // 至少要把图看大。附件清单仍然从数据取，不从 DOM 捞。
+    const gallery = attachmentGallery(ctx.row, field);
+    if (gallery.length) openImagePreview(gallery[0].src || '', gallery[0].name || '', gallery);
     return;
   }
 
-  // ② 字段显示设置：入口按钮 + 面板里的 上/下移 · 大/中/小 · 显隐
+  // ② 字段区：布局入口 / 分组折叠 / 「显示空字段」
   if (event.target.closest('[data-fields-config]')) {
-    toggleFieldPanel(ctx);
+    openLayoutEditorFor(ctx);
+    return;
+  }
+  if (event.target.closest('[data-card-show-empty]')) {
+    // 空态里的出口：把「隐藏空字段」关掉并记住 —— 下次打开这条记录还是展开的。
+    ctx.cardLayout = { ...ctx.cardLayout, hideEmpty: false };
+    renderFieldGrid(ctx);
+    void saveCardLayout(ctx.layoutKey, serializeCardLayout(ctx.cardLayout)).catch(error => {
+      console.warn('[rowDrawer] 卡片布局保存失败', error);
+    });
+    return;
+  }
+  const secHead = event.target.closest('[data-sec-head]');
+  if (secHead) {
+    // 折叠只是这一屏的临时状态，不写库：分组默认展开/收起由编辑器里的 collapsed 决定。
+    secHead.closest('.rd-sec')?.classList.toggle('is-collapsed');
     return;
   }
   if (event.target.closest('[data-fieldcfg]')) {
@@ -3078,6 +3279,7 @@ function openInlineTitleInput(ctx, titleEl) {
 
     // custom 是整列覆盖写，必须先拿到当前值再合并 —— 否则会把其他字段一起抹掉
     const record = ctx.record || (ctx.recordPromise ? await ctx.recordPromise : null);
+    const customBefore = ctx.titleField ? { ...(record?.custom || {}) } : null;
     const patch = { title: next };
     if (ctx.titleField) {
       // 表格行的标题存在 custom[titleField.key] 里；
@@ -3108,6 +3310,26 @@ function openInlineTitleInput(ctx, titleEl) {
         ctx.handlers.onTitleSaved?.(ctx.titleField, next);
       }
       setTitle(ctx, next);
+      // 改标题也要能撤销：走的是 patchRecord（没经过 commitCell），得单独登记一步。
+      // 撤 / 重都只做「写库 + 广播」，不碰 DOM —— 抽屉可能已经关了，网格那边靠广播自己刷。
+      if (ctx.titleField) {
+        const key = ctx.titleField.key;
+        const customAfter = { ...(customBefore || {}), [key]: next };
+        const write = value => {
+          const custom = { ...(customBefore || {}), [key]: value };
+          return patchRecord(recordId, { title: value, custom }).then(() => {
+            window.dispatchEvent(new CustomEvent('wr:cells-changed', {
+              detail: { items: [{ rowId: recordId, key, value }] },
+            }));
+          });
+        };
+        undoStack.push({
+          label: `${ctx.titleField.label || '标题'} 改标题`,
+          mergeKey: `title:${recordId}:${key}`,
+          undo: () => write(seed),
+          redo: () => write(next),
+        });
+      }
     } catch (error) {
       console.warn('[rowDrawer] 标题保存失败', error);
       showHint(ctx, `标题保存失败：${error?.message || error}`);

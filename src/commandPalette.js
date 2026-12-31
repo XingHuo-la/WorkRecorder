@@ -14,7 +14,7 @@ import { searchAll } from './search.js';
 const MAX_PER_GROUP = 8;
 const DEBOUNCE_MS = 140;
 
-// v4 的导航只有「表格 / 白板 / 笔记」三项，命令面板因此承担了第二层入口：
+// v4 的导航是「表格 / 看板 / 画布 / 笔记」，命令面板因此承担了第二层入口：
 // 工作表（多表）和设置都在这里，而不是在侧栏占位。
 // 注意 route id 必须与 main.js 的 routes[] 一致 —— 对不上就是点了没反应。
 const ACTIONS = [
@@ -31,8 +31,14 @@ const ACTIONS = [
     run: () => window.__wrRouteTo?.('nav-table'),
   },
   {
+    id: 'goto-boards',
+    label: '打开看板',
+    hint: '多张表接入同一个看板',
+    run: () => window.__wrRouteTo?.('nav-boards'),
+  },
+  {
     id: 'goto-board',
-    label: '打开白板',
+    label: '打开画布',
     hint: '把记录摆成便签',
     run: () => window.__wrRouteTo?.('nav-board'),
   },

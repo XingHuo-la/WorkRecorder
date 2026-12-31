@@ -14,11 +14,12 @@ import { adaptClipValue, resolveBlockTargets, resolveRowTargets, alignChoiceValu
 // 以前这两样只长在基础表里，空白表没有 —— 也正是「两套表格」最直接的体感来源。
 import { mountFillHandle, mountRowResizer } from './gridGestures.js';
 import { undoStack } from './undoCore.js';
+import { undoControlsHtml, mountUndoControls } from './undoUi.js';
 // 保存与关窗提示共用同一个「有没有未保存改动」判断（见 saveGuard）
 import { registerDirtySource } from './saveGuard.js';
 // 自动行的行高：量「这一行所有单元格的内容」（含图片）+ 按设置封顶，都在 rowMetrics 里
 import { syncAutoRows } from './rowMetrics.js';
-import { renderCell, openCellEditor, renderFieldIcon, FIELD_TYPE_LABELS } from './fieldTypes.js';
+import { renderCell, openCellEditor, renderFieldIcon, FIELD_TYPE_LABELS, attachmentGallery } from './fieldTypes.js';
 // 「这一列里已经有哪些值」——字段面板自动补选项用（纯函数，可在单测里跑）
 import { columnValueStats, unmatchedTokens, optionsFromValues } from './fieldCheck.js';
 import { pickAttachmentItems, storeImageFile, setAttachmentNotifier, readClipboardContent } from './attachmentOps.js';
@@ -54,6 +55,7 @@ import {
   openFilterPanel,
   openSortPanel,
   openImagePreview,
+  openAttachmentMenu,
   openPopover,
   openAttachmentSourceMenu,
   closeAllPanels,
@@ -115,6 +117,7 @@ import {
 import { relationConfig, normalizeRelationIds, relationText } from './relationField.js';
 // 跳转栈（T09）：换表 = 之前的「上一条记录」已经不在语境里，整栈作废
 import { reset as resetNav } from './navigation.js';
+import { createPendingEdits } from './pendingEdits.js';
 
 const CHUNK = 60;
 const ROW_LIMIT_HINT = 5000;
@@ -222,6 +225,44 @@ function presetQuickOptions() {
 
 let host = null;
 let saveTimer = null;
+
+// 「这些格子的值变了」的唯一广播口。
+//
+// 为什么要有：撤销 / 重做只改内存 + 重画网格，抽屉里开着的卡片拿不到通知，
+// 一直显示老值 —— 用户看到的就是「Ctrl+Z 按了没反应」。改标题走的是 patchRecord
+// （不经过 commitCell），同样要靠这条广播把网格和卡片都刷一遍。
+//
+// 谁发：applyCellBatch（撤销/重做回放）、抽屉改标题、以及任何绕开 commitCell 的写入。
+// 谁收：这里（网格）+ rowDrawer（卡片）。
+window.addEventListener('wr:cells-changed', event => {
+  const detail = event.detail || {};
+  // 发送方已经自己重画过网格（applyCellBatch 的老路径）—— 别重复画
+  if (detail.gridPainted) return;
+  const items = detail.items || [];
+  if (!items.length || !state.sheet) return;
+  if (detail.sheetId != null && String(state.sheet.id) !== String(detail.sheetId)) return;
+  const touched = new Set();
+  const changedRows = new Set();
+  for (const item of items) {
+    const row = state.rows.find(entry => String(entry.id) === String(item.rowId));
+    if (!row) continue;
+    const values = row.values || (row.values = {});
+    values[item.key] = item.value;
+    touched.add(`${item.rowId}:${item.key}`);
+    changedRows.add(row);
+  }
+  if (!touched.size) return;
+  // 这是**已经落库**的外部写入：没有本表草稿的行要把基线推过去，否则之后改成原值会假脏
+  changedRows.forEach(row => drafts.syncExternal(row));
+  host?.querySelectorAll('.sh-cell[data-row][data-key]').forEach(el => {
+    if (!touched.has(`${el.dataset.row}:${el.dataset.key}`)) return;
+    // 编辑中的格子不动：会把用户打到一半的字冲掉
+    if (el.classList.contains('ft-cell-editing')) return;
+    const row = state.rows.find(entry => String(entry.id) === String(el.dataset.row));
+    const field = state.fields.find(entry => entry.key === el.dataset.key);
+    if (row && field) el.innerHTML = renderCell(field, row.values[field.key], cellCtx(field, row));
+  });
+});
 
 // 内部剪贴板：复制 ≠ 立即粘贴。
 // 复制只把「值/整行」暂存在这里，等用户选中目标单元格/行后 Ctrl+V 再写进去。
@@ -343,7 +384,7 @@ function markSaved() {
 function markDirty() {
   const el = host?.querySelector('[data-save-state]');
   if (el) {
-    el.textContent = `● 未保存（${pendingRows.size} 行）`;
+    el.textContent = `● 未保存（${drafts.size} 行）`;
     el.classList.remove('is-saving');
     el.classList.add('is-dirty');
   }
@@ -486,27 +527,35 @@ function filterRows(rows) {
   let list = rows;
   const filters = activeFilters();
   if (filters.length) {
-    list = list.filter(row =>
-      filters.every(filter => {
+    // 字段与目标值提前取好：以前每个筛选项对每一行都 find 一次字段、toLowerCase 一次
+    const defs = filters
+      .map(filter => {
         const field = state.fields.find(item => item.key === filter.key);
-        if (!field) return true;
-        const raw = displayValue(field, row.values[filter.key]);
         const target = String(filter.value ?? '');
-        switch (filter.op) {
-          case 'equals': return raw === target;
-          case 'not_equals': return raw !== target;
-          case 'empty': return raw === '';
-          case 'not_empty': return raw !== '';
-          case 'contains':
-          default: return target ? raw.toLowerCase().includes(target.toLowerCase()) : true;
-        }
+        return field ? { filter, field, target, lower: target.toLowerCase() } : null;
       })
-    );
+      .filter(Boolean);
+    if (defs.length) {
+      list = list.filter(row =>
+        defs.every(({ filter, field, target, lower }) => {
+          const raw = displayValue(field, row.values[filter.key]);
+          switch (filter.op) {
+            case 'equals': return raw === target;
+            case 'not_equals': return raw !== target;
+            case 'empty': return raw === '';
+            case 'not_empty': return raw !== '';
+            case 'contains':
+            default: return target ? raw.toLowerCase().includes(lower) : true;
+          }
+        })
+      );
+    }
   }
   if (state.search) {
     const keyword = state.search.toLowerCase();
+    const fields = visibleFields();
     list = list.filter(row =>
-      visibleFields().some(field => searchTextOf(field, row.values[field.key]).toLowerCase().includes(keyword))
+      fields.some(field => searchTextOf(field, row.values[field.key]).toLowerCase().includes(keyword))
     );
   }
   if (state.sorts.length) {
@@ -514,19 +563,29 @@ function filterRows(rows) {
     const field = state.fields.find(item => item.key === key);
     if (field) {
       const sign = dir === 'desc' ? -1 : 1;
-      list = [...list].sort((a, b) => {
-        const av = a.values[key];
-        const bv = b.values[key];
-        if (field.type === 'number') {
-          const an = Number(av);
-          const bn = Number(bv);
-          if (Number.isFinite(an) && Number.isFinite(bn)) return (an - bn) * sign;
-        }
-        if (field.type === 'checkbox') {
-          return ((av ? 1 : 0) - (bv ? 1 : 0)) * sign;
-        }
-        return String(displayValue(field, av)).localeCompare(String(displayValue(field, bv)), 'zh-CN') * sign;
+      // 排序键每行只算一次（5000 行 × O(log n) 次比较，以前每次比较都会重新解析选项 / 拼文本）
+      const keyed = list.map((row, index) => {
+        const raw = row.values[key];
+        return {
+          row,
+          index,
+          num: field.type === 'number' ? Number(raw) : NaN,
+          bool: field.type === 'checkbox' ? (raw ? 1 : 0) : 0,
+          str: String(displayValue(field, raw)),
+        };
       });
+      keyed.sort((a, b) => {
+        let diff;
+        if (field.type === 'number' && Number.isFinite(a.num) && Number.isFinite(b.num)) {
+          diff = (a.num - b.num) * sign;
+        } else if (field.type === 'checkbox') {
+          diff = (a.bool - b.bool) * sign;
+        } else {
+          diff = a.str.localeCompare(b.str, 'zh-CN') * sign;
+        }
+        return diff || a.index - b.index;
+      });
+      list = keyed.map(item => item.row);
     }
   }
   return list;
@@ -708,6 +767,8 @@ function toolbarHtml() {
       <button type="button" class="sh-view" data-soon="日历视图还没做，先专注表格" role="tab" aria-selected="false">日历</button>
     </div>
     <span class="sh-tool-sep"></span>
+    ${undoControlsHtml()}
+    <span class="sh-tool-sep"></span>
     <button type="button" class="sh-tool" data-act="fields"><svg class="wr-icon" aria-hidden="true"><use href="#ic-sliders"/></svg>字段</button>
     <button type="button" class="sh-tool ${state.filters.length ? 'is-on' : ''}" data-act="filter"><svg class="wr-icon" aria-hidden="true"><use href="#ic-filter"/></svg>筛选</button>
     <button type="button" class="sh-tool ${state.sorts.length ? 'is-on' : ''}" data-act="sort"><svg class="wr-icon" aria-hidden="true"><use href="#ic-sort"/></svg>排序</button>
@@ -716,7 +777,7 @@ function toolbarHtml() {
       <svg class="wr-icon" aria-hidden="true"><use href="#ic-search"/></svg>
       <input type="search" data-search placeholder="搜索记录" value="${escapeHtml(state.search)}" spellcheck="false" />
     </label>
-    <button type="button" class="sh-btn" data-act="save" title="保存到本地（Ctrl+S）">${pendingRows.size ? '● 保存' : '保存'}</button>
+    <button type="button" class="sh-btn" data-act="save" title="保存到本地（Ctrl+S）">${drafts.size ? '● 保存' : '保存'}</button>
     <button type="button" class="sh-btn is-primary" data-act="new-row">＋ 新建记录</button>
   </div>
   ${filterBarHtml(filterChips, sortChip)}`;
@@ -749,7 +810,7 @@ function renderSheet({ resetScroll = false } = {}) {
     <header class="sh-sheet-head">
       <h1 class="sh-sheet-title" data-act="rename-sheet" title="点击重命名">${escapeHtml(sheet.name)}</h1>
       <span class="sh-sheet-meta">${visibleFields().length} 字段 · ${total} 条记录</span>
-      <span class="sh-save${pendingRows.size ? ' is-dirty' : ''}" data-save-state>${pendingRows.size ? `● 未保存（${pendingRows.size} 行）` : '已保存到本地'}</span>
+      <span class="sh-save${drafts.size ? ' is-dirty' : ''}" data-save-state>${drafts.size ? `● 未保存（${drafts.size} 行）` : '已保存到本地'}</span>
     </header>
 
     ${toolbarHtml()}
@@ -773,6 +834,8 @@ function renderSheet({ resetScroll = false } = {}) {
   // 列宽还是权重（这张表第一次在像素模型下打开）：趁 tbody 还没画，按当前实际宽度
   // 固化一次。放在画行之前是为了不闪 —— 表头和新列宽在同一帧里定下来。
   if (!state.widthPxLocked) lockColumnWidthsToPx();
+  // 撤销/重做按钮：每次整页重画都会换掉节点，必须重新接一次（幂等，带 data-undo-bound 守卫）
+  mountUndoControls(host);
   renderBodyRows(true);
   if (prevScroll) restoreScroll(prevScroll);
   bindScroll();
@@ -819,6 +882,7 @@ function renderBodyRows(reset) {
 
   if (reset) {
     tbody.innerHTML = '';
+    cellEls = new Map();
     state.rendered = 0;
     state.rowTotal = list.length;
   }
@@ -830,7 +894,6 @@ function renderBodyRows(reset) {
           <div class="sh-empty-desc">点下面的「新建记录」，或者直接在第一行写。</div>
         </div>
       </td></tr>`;
-      rebuildCellIndex();
     }
     return;
   }
@@ -849,14 +912,30 @@ function renderBodyRows(reset) {
       })
     )
     .join('');
-  tbody.insertAdjacentHTML('beforeend', html);
+  // 索引只补这一块新加的格子：以前每加载 60 行就全表 querySelectorAll 重建一次，
+  // 5000 行的表滚到底等于把已渲染的几万个格子重复扫了 80 遍（O(n²)）。
+  const tpl = document.createElement('template');
+  tpl.innerHTML = html;
+  const fragment = tpl.content;
+  const newRows = [...fragment.querySelectorAll('.sh-row')];
+  fragment.querySelectorAll('.sh-cell[data-rowindex]').forEach(el => {
+    cellEls.set(`${el.dataset.rowindex}:${el.dataset.col}`, el);
+  });
+  tbody.appendChild(fragment);
   state.rendered = end;
-  rebuildCellIndex();
+  // 行高 / 裁剪只量新加的这一块：syncAutoRows(tbody) 会把前面已经滚过去的
+  // 几百上千行重新量一遍（每块都量 → 滚到底也是 O(n²) 次布局读取）。
+  const chunkScope = {
+    matches: () => false,
+    closest: () => null,
+    querySelectorAll: selector =>
+      selector === '.sh-row' ? newRows : newRows.flatMap(row => [...row.querySelectorAll(selector)]),
+  };
   // 折行行数要按「这一刻的实际高度」修正：附件图片还没解码完时行矮，
   // 后面每次 img load 会再修正一次（见 initSheetPage 里的捕获监听）。
   // 自动行先补一次「内容高度」（含图片），再算裁剪行数。
-  syncAutoRows(tbody);
-  syncClamps(tbody);
+  syncAutoRows(chunkScope);
+  syncClamps(chunkScope);
 }
 
 function bindScroll() {
@@ -956,6 +1035,27 @@ export async function openSheetTab(sheetId) {
   await openSheet(sheetId);
 }
 
+/** 把当前表格的草稿落库（离开表格视图 / 切到看板/画廊/日历前调）。返回 false = 保存失败。 */
+export async function flushSheetEdits() {
+  if (!isSheetStoreReady() || !state.sheet) return true;
+  if (!drafts.dirty) return true;
+  return savePendingRows({ silent: true });
+}
+
+/**
+ * 别的形态（看板/画廊/日历）可能改过同一张表的行：切回表格前重读一遍，
+ * 否则表格还拿着切走前的旧行 / 旧草稿，下一次保存会把别处的改动覆盖掉。
+ */
+export async function refreshSheetView() {
+  if (!isSheetStoreReady() || !state.sheet) return true;
+  const saved = await flushSheetEdits();
+  if (!saved) return false;
+  await reloadFields();
+  await reloadRows();
+  renderSheet();
+  return true;
+}
+
 /**
  * 定位到某张表的某一行（Ctrl+K 的表格结果、从关联跳回表）。
  *
@@ -1039,9 +1139,14 @@ export function openCurrentSheetMenu(anchorEl) {
 async function openSheet(sheetId, options = {}) {
   const sheet = state.sheets.find(item => String(item.id) === String(sheetId));
   if (!sheet) return;
-  // 换表前先把这张表的草稿落库：reloadRows 会整份重读，不刷就等于把用户的改动扔掉
-  if (String(state.sheet?.id ?? '') !== String(sheet.id) && pendingRows.size) {
-    await savePendingRows({ silent: true });
+  // 重读前先把这张表的草稿落库：不管是不是同一张表，reloadRows / drafts.reset
+  // 都会整份重读，带着草稿重开同一张表等于把用户的改动静默扔掉。
+  if (drafts.dirty) {
+    const saved = await savePendingRows({ silent: true });
+    if (!saved) {
+      toast('表格还有改动没保存成功，先不要切表', 'danger');
+      return;
+    }
   }
   // 换表就清掉抽屉跳转栈：别的表里的「上一条记录」与这里无关，
   // 留着只会让 Esc 把人带回一张不相干的记录上。
@@ -1054,6 +1159,8 @@ async function openSheet(sheetId, options = {}) {
   resetPresetQuick();
   state.fields = await readTableFields(sheet);
   state.rows = await readTableRows(sheet);
+  // 刚从头读的表：这就是库里的样子。不重建基线，「撤销回原值」会一直显示未保存。
+  drafts.reset(state.rows);
   // 列宽模型：老表是权重，得在首次渲染时固化一次（见 lockColumnWidthsToPx）。
   // 标记读失败就当成「没固化过」：重固化一次无害（按当前宽度再写一遍），
   // 反过来把没固化的表当已固化，列会一直是按像素解释的权重，宽度就乱了。
@@ -1088,11 +1195,12 @@ async function openSheet(sheetId, options = {}) {
 async function backToLibrary() {
   closeAllPanels();
   // 回库前把草稿落库：库里显示的是库里的数，带着没保存的改动回去会显示旧值
-  if (pendingRows.size) await savePendingRows({ silent: true });
+  if (drafts.dirty) await savePendingRows({ silent: true });
   state.view = 'library';
   state.sheet = null;
   state.fields = [];
   state.rows = [];
+  drafts.clear();
   refreshSheets().then(render).catch(() => render());
 }
 
@@ -1102,8 +1210,9 @@ async function reloadFields() {
 
 async function reloadRows() {
   // 结构变了要重读：草稿还没落库就先写下去，否则重读会把它盖掉
-  if (pendingRows.size) await savePendingRows({ silent: true });
+  if (drafts.dirty) await savePendingRows({ silent: true });
   state.rows = await readTableRows(state.sheet);
+  drafts.reset(state.rows);
   state.rowsToken += 1;
   await reloadRelationTitles();
 }
@@ -1143,21 +1252,20 @@ async function reloadRelationTitles() {
 // 单元格编辑
 // ==========================================
 
-// 草稿层：单元格改动先进内存（pendingRows），Ctrl+S / 点「保存」才落库。
+// 草稿层：单元格改动先进内存，Ctrl+S / 点「保存」才落库。
 //
 // 为什么改成显式保存：以前每敲一个字就写一次库，用户既没有「还没保存」的知觉，
 // 也没有「不改了」的退路；改列类型时还会和写到一半的值打架。现在保存之前所有改动
 // 都只在 state.rows 里，连撤销/重做也全在内存完成 —— 撤销一下不再等于「又写一次库」。
-const pendingRows = new Map(); // rowId → row（值已经是内存里的最新态）
-
-function hasPendingEdits() {
-  return pendingRows.size > 0;
-}
+//
+// 脏/净的判断整个在 pendingEdits 里（含「撤回到原值就不算脏」的基线比对），
+// 这里只把它接到工具条上。别在别处再自己数行数 —— 数出来的一定会和基线不一致。
+const drafts = createPendingEdits({
+  onChange: dirty => (dirty ? markDirty() : markSaved()),
+});
 
 function writeRow(row) {
-  if (!row) return Promise.resolve();
-  pendingRows.set(String(row.id), row);
-  markDirty();
+  drafts.write(row);
   return Promise.resolve();
 }
 
@@ -1166,19 +1274,22 @@ function writeRow(row) {
  * @param {{silent?:boolean}} [opts] silent = 不弹「已保存」（换表 / 退出前自动刷盘用）
  */
 async function savePendingRows({ silent = false } = {}) {
-  if (!pendingRows.size) {
+  if (!drafts.dirty) {
     if (!silent) toast('没有需要保存的更改', 'info');
     return true;
   }
   const sheet = state.sheet;
   if (!sheet) return false;
-  const rows = [...pendingRows.values()];
+  const rows = drafts.rows();
+  // 拍在 await 之前：保存这几百毫秒里用户接着敲的那一行，不能算成已落库
+  const saved = drafts.signatures();
   markSaving();
   try {
     for (const row of rows) await saveTableRow(sheet, row, row.values);
-    for (const row of rows) pendingRows.delete(String(row.id));
+    drafts.settle(saved);
     await touchSheet(sheet.id);
-    markSaved();
+    if (drafts.dirty) markDirty();
+    else markSaved();
     if (!silent) toast(rows.length === 1 ? '已保存' : `已保存 ${rows.length} 行`);
     return true;
   } catch (error) {
@@ -1192,10 +1303,10 @@ async function savePendingRows({ silent = false } = {}) {
 // 关窗前要问一句、Ctrl+S 要能落库 —— 都从这里取「表格有没有未保存的改动」
 registerDirtySource({
   name: 'sheet',
-  hasPending: () => pendingRows.size > 0,
+  hasPending: () => drafts.dirty,
   save: () => savePendingRows({ silent: true }),
-  describe: () => (state.sheet && pendingRows.size
-    ? `表格「${state.sheet.name}」还有 ${pendingRows.size} 行改动没保存`
+  describe: () => (state.sheet && drafts.dirty
+    ? `表格「${state.sheet.name}」还有 ${drafts.size} 行改动没保存`
     : ''),
 });
 
@@ -1206,6 +1317,7 @@ async function commitCell(field, row, cellEl, value) {
     focusIfIdle(cellEl);
     return;
   }
+  drafts.markBaseline(row); // 「库里的样子」要在改之前记（已在册的不覆盖）
   row.values[field.key] = value;
   if (cellEl) cellEl.innerHTML = renderCell(field, value, cellCtx(field, row));
   // 只进草稿，不写库（Ctrl+S / 保存按钮才落库）
@@ -1251,21 +1363,31 @@ async function applyCellBatch(items, sheetId) {
     item.row.values[item.field.key] = item.value;
     map.set(`${item.row.id}:${item.field.key}`, item);
   }
-  // 行可能被筛选掉、或还落在未渲染的分块里 —— 那就只改内存，
-  // 下次 loadRows / 滚动补块自然是最新的。
+  // 网格自己先画（这条路径从撤销功能第一天就在用，别换成「只发事件」等别人画：
+  // 事件监听器一旦没注册上，整个撤销就变成「数据变了、屏幕没变」）
   if (!sheetId || String(state.sheet?.id) === String(sheetId)) {
     host?.querySelectorAll('.sh-cell[data-row][data-key]').forEach(el => {
+      if (el.classList.contains('ft-cell-editing')) return;
       const hit = map.get(`${el.dataset.row}:${el.dataset.key}`);
       if (hit) el.innerHTML = renderCell(hit.field, hit.value, cellCtx(hit.field, hit.row));
     });
   }
-  // 撤销/重做也走草稿：改完还在内存里，用户愿意的话可以再按 Ctrl+S 落库
+  // 撤销/重做也走草稿：改完还在内存里，用户愿意的话可以再按 Ctrl+S 落库。
+  // 行可能被筛选掉、或还落在未渲染的分块里 —— 那就只改内存，下次 loadRows 自然是最新的。
   const staged = new Set();
   for (const item of items) {
     if (staged.has(item.row)) continue;
     staged.add(item.row);
     await writeRow(item.row);
   }
+  // 再广播一次：网格画完了（gridPainted），但抽屉里的卡片/标题还没人管
+  window.dispatchEvent(new CustomEvent('wr:cells-changed', {
+    detail: {
+      gridPainted: true,
+      sheetId: sheetId ?? null,
+      items: items.map(item => ({ rowId: item.row.id, key: item.field.key, value: item.value })),
+    },
+  }));
 }
 /**
  * 单元格改动登记到全局撤销栈。
@@ -2673,11 +2795,8 @@ function openCellMenuFor(cellEl, field, row) {
       }
     ),
     preview: () => {
-      const gallery = [...cellEl.querySelectorAll('img.ft-att-thumb')].map(img => ({
-        src: img.getAttribute('src'),
-        name: img.getAttribute('alt') || '',
-      }));
-      if (gallery.length) openImagePreview(gallery[0].src, gallery[0].name, gallery);
+      const att = attachmentContext(row, field);
+      att.openAt(att.gallery[0]);
     },
     clear: () => {
       // 菜单头写的是「已选 N 格」，就清整片选区，不能只清右键落点那一格
@@ -2811,6 +2930,102 @@ function repaintAttachmentCells(recordId = null) {
     if (!row || !field) return;
     cellEl.innerHTML = renderCell(field, row.values[field.key], cellCtx(field, row));
   });
+}
+
+/* ───────────── 附件：打开 / 复制 / 移除（表格与卡片共用一套动作） ───────────── */
+
+/** 附件那一格的 DOM 节点。找不到就返回 null —— commitCell 允许不传（抽屉里就找不到）。 */
+function attachmentCellEl(row, field) {
+  if (!host || !row || !field) return null;
+  return host.querySelector(
+    `.sh-cell[data-row="${CSS.escape(String(row.id))}"][data-key="${CSS.escape(field.key)}"]`
+  );
+}
+
+const openAttachmentWithApp = path => invoke('open_path_with_app', { path, app: null })
+  .catch(error => toast(`打开失败：${error?.message || error}`, 'danger'));
+const revealAttachmentPath = path => invoke('reveal_path', { path })
+  .catch(error => toast(`定位失败：${error?.message || error}`, 'danger'));
+const openAttachmentWithDialog = path => invoke('open_path_with_dialog', { path })
+  .catch(error => toast(`打开方式失败：${error?.message || error}`, 'danger'));
+
+/**
+ * 复制图片到系统剪贴板。
+ *
+ * 「复制图片」的验收标准是能直接粘进 Word / 微信，所以优先走 ClipboardItem 写二进制；
+ * WebView2 不给权限（或没有 ClipboardItem）时退成「复制文件路径」。
+ * **不静默失败** —— 用户以为复制好了、粘出来是空的，比功能不可用更糟。
+ */
+async function copyAttachmentImage(item) {
+  const url = item?.src || convertSrc(item?.path || '');
+  try {
+    if (!url || typeof ClipboardItem === 'undefined' || !navigator.clipboard?.write) {
+      throw new Error('clipboard image unsupported');
+    }
+    const blob = await (await fetch(url)).blob();
+    const type = blob.type && blob.type.startsWith('image/') ? blob.type : 'image/png';
+    await navigator.clipboard.write([new ClipboardItem({ [type]: blob })]);
+    toast('图片已复制');
+    return true;
+  } catch (error) {
+    if (item?.path) writeSystemClipboard(item.path);
+    toast(item?.path ? '这个环境不能直接复制图片，已复制文件路径' : '这个环境不能直接复制图片', 'info');
+    return false;
+  }
+}
+
+/** 从这一格移除一个附件。走 commitCell ⇒ 进草稿、进撤销栈，Ctrl+Z 能救回来。 */
+function removeAttachment(row, field, item) {
+  const list = Array.isArray(row?.values?.[field?.key]) ? row.values[field.key] : [];
+  const target = String(item?.path || '');
+  if (!target) return;
+  const next = list.filter(entry => String(entry?.path || '') !== target);
+  if (next.length === list.length) return;
+  const cellEl = attachmentCellEl(row, field);
+  void commitCell(field, row, cellEl, next).then(() => {
+    // 抽屉里操作时网格上的格子被挡住了，没有 cellEl 就补一次附件列重画
+    if (!cellEl) repaintAttachmentCells(row.id);
+  });
+  toast(`已移除「${item.name || '附件'}」`);
+}
+
+/**
+ * 一格附件的全部动作 + 它的灯箱入口。
+ *
+ * 表格双击、单元格右键「查看大图」、附件右键菜单、卡片详情 —— 四个入口都从这里取，
+ * 动作实现只有一份。以前三处各写一份「捞 img 拼 gallery」，一格只渲染主位之后
+ * 那种写法永远只能捞到一张，翻不到后面的附件。
+ *
+ * @returns {{gallery:Array, openAt:Function, actions:object}}
+ */
+function attachmentContext(row, field) {
+  const gallery = attachmentGallery(row, field);
+  const live = () => state.rows.find(item => String(item.id) === String(row.id)) || row;
+
+  const openAt = item => {
+    if (!gallery.length) return null;
+    const at = Math.max(0, gallery.findIndex(entry => entry.path && entry.path === item?.path));
+    const start = gallery[at] || gallery[0];
+    return openImagePreview(start.src || '', start.name || '', gallery, {
+      // 灯箱里的文件页：双击用默认应用打开
+      openFile: entry => openAttachmentWithApp(entry.path),
+      // 灯箱右键：和表格里同一套菜单（point 里带着灯箱自己的「删掉这一项」回调）
+      // inLightbox：人在大图上了，菜单里不用再给「查看大图」——点它只会再叠一层
+      menu: (target, point) => openAttachmentMenu(null, target, { ...actions, point, inLightbox: true }),
+    });
+  };
+
+  const actions = {
+    preview: item => openAt(item),
+    open: item => openAttachmentWithApp(item.path),
+    reveal: item => revealAttachmentPath(item.path),
+    openWith: item => openAttachmentWithDialog(item.path),
+    copyImage: item => copyAttachmentImage(item),
+    copyPath: item => { writeSystemClipboard(item.path); toast('已复制文件路径'); },
+    remove: item => removeAttachment(live(), field, item),
+  };
+
+  return { gallery, openAt, actions };
 }
 
 async function openNoteFromTable(relPath) {
@@ -3322,15 +3537,25 @@ function openDetail(row) {
   // 用可见序列而不是平铺全量：抽屉上的「第 N / M 条」要和屏幕上看到的顺序一致
   const list = rowsInView();
   const index = list.findIndex(item => String(item.id) === String(row.id)) + 1;
+  // 卡片布局是**表级**一份：预置表全应用共用 `preset`，自建表按 id 各一份。
+  const layoutKey = state.sheet?.kind === 'preset' ? 'preset' : `sheet:${state.sheet?.id ?? ''}`;
   openRowDrawer({
     row,
     fields: state.fields,
+    layoutKey,
+    tableLabel: state.sheet?.name || '',
     index,
     total: list.length,
     subtitle: `${state.sheet.name} · 第 ${index} / ${list.length} 条`,
-    onCellClick: (field, cellEl) => {
+    onCellClick: (field, cellEl, editOpts = {}) => {
       const live = state.rows.find(item => String(item.id) === String(row.id)) || row;
-      startCellEdit(field, live, cellEl);
+      // editOpts.char = 卡片里「直接敲字覆盖」传进来的首字符，和表格走同一条编辑器路径
+      startCellEdit(field, live, cellEl, editOpts);
+    },
+    // 卡片里按 Delete / Backspace：清空这一格（走 commitCell，所以同样进撤销栈）
+    onCellClear: (field, cellEl) => {
+      const live = state.rows.find(item => String(item.id) === String(row.id)) || row;
+      void commitCell(field, live, cellEl, blankFor(field));
     },
     // 附件格右下角的「＋」：和表格里走同一个来源菜单（抽屉不会被关掉，
     // 因为菜单是浮层层；老实现里它会把抽屉一起收走）
@@ -3345,6 +3570,20 @@ function openDetail(row) {
         open: path => invoke('open_path_with_app', { path, app: null }).catch(error => toast(`打开失败：${error?.message || error}`, 'danger')),
         openWith: path => invoke('open_path_with_dialog', { path }).catch(error => toast(`打开方式失败：${error?.message || error}`, 'danger')),
       });
+    },
+    // 卡片里的附件：看大图 / 右键菜单都回落到表格那一套 —— 用户在卡片里右键一张图，
+    // 期待的动作和在表格里右键同一张图完全一样，两处各写一份就会长歪。
+    onAttachmentPreview: (field) => {
+      const live = state.rows.find(item => String(item.id) === String(row.id)) || row;
+      const att = attachmentContext(live, field);
+      att.openAt(att.gallery[0]);
+    },
+    onAttachmentMenu: (field, el, point) => {
+      const live = state.rows.find(item => String(item.id) === String(row.id)) || row;
+      const att = attachmentContext(live, field);
+      const want = el?.dataset?.path || '';
+      const item = att.gallery.find(entry => entry.path && entry.path === want) || att.gallery[0];
+      if (item) openAttachmentMenu(el, item, { ...att.actions, point });
     },
     onDelete: target => removeRow(target),
     // 「⋯」里的动作：把这张表挂到当前行（T07）。keepOpen = 先不关抽屉 ——
@@ -3373,6 +3612,8 @@ function openDetail(row) {
       if (cellEl && !cellEl.classList.contains('ft-cell-editing')) {
         cellEl.innerHTML = renderCell(field, value, cellCtx(field, row));
       }
+      // 改标题走 patchRecord 直接落库了：把「库里已经是这个值」告诉草稿层
+      drafts.syncExternal(row);
     },
     onPrev: () => {
       const prev = list[index - 2];
@@ -3795,13 +4036,6 @@ let dragSel = null;
 let lineSel = null;
 let suppressClick = false;
 
-function rebuildCellIndex() {
-  cellEls = new Map();
-  host?.querySelectorAll('.sh-cell[data-rowindex]').forEach(el => {
-    cellEls.set(`${el.dataset.rowindex}:${el.dataset.col}`, el);
-  });
-}
-
 // 层级视图的缓存：rowsInView() 会被选区描边、键盘、拖选反复调用，
 // 每次都重建森林在 1000 行表上是纯浪费。键里带 rowsToken / 折叠版本 / 筛选条件，
 // 任何一样变了才重算。
@@ -3957,20 +4191,41 @@ function clearSelection() {
 
 /**
  * 把内核的选区画到 DOM 上。
- * 逐格扫一遍而不是维护三套 diff：一屏最多几百格，扫一遍比「三种形态各写
- * 一条增量路径」简单得多，也不容易出现「切形态后残留高亮」。
+ *
+ * 不再遍历整张 cellEls（5000 行滚到底 = 5 万个格子，每次点选都扫一遍太慢）：
+ * 先只清掉旧的高亮 DOM，再按选区范围从 cellEls 里按坐标取格子点亮。
  */
 function paintSelection() {
   if (!grid || !host) return;
   const snap = grid.sel.snapshot();
 
-  cellEls.forEach((el, key) => {
-    const [r, c] = key.split(':').map(Number);
-    el.classList.toggle('is-sel', grid.sel.contains(r, c));
-    el.classList.remove('is-active');
+  host.querySelectorAll('.sh-cell.is-sel, .sh-cell.is-active').forEach(el => {
+    el.classList.remove('is-sel', 'is-active');
   });
   host.querySelectorAll('.sh-th.is-sel').forEach(el => el.classList.remove('is-sel'));
   host.querySelectorAll('.sh-rownum.is-sel').forEach(el => el.classList.remove('is-sel'));
+
+  const mark = (r, c) => cellElAt(r, c)?.classList.add('is-sel');
+  if (snap.mode === 'rows') {
+    const cols = colsInView().length;
+    snap.rows.forEach(r => {
+      for (let c = 0; c < cols; c += 1) mark(r, c);
+    });
+  } else if (snap.mode === 'cols') {
+    const rows = rowsInView().length;
+    snap.cols.forEach(c => {
+      for (let r = 0; r < rows; r += 1) mark(r, c);
+    });
+  } else if (snap.bounds) {
+    const { r1, r2, c1, c2 } = snap.bounds;
+    for (let r = r1; r <= r2; r += 1) {
+      for (let c = c1; c <= c2; c += 1) mark(r, c);
+    }
+    (snap.extras || []).forEach(key => {
+      const [r, c] = key.split(':').map(Number);
+      mark(r, c);
+    });
+  }
 
   // 整行/整列没有「活动格」—— 用户点的是行号 / 列头，描边画在格子上会误导
   const whole = snap.mode === 'rows' || snap.mode === 'cols';
@@ -4836,11 +5091,9 @@ function onHostDblClick(event) {
         openAttachmentAddMenu(cell, field, row, cell);
         return;
       }
-      const imgs = [...cell.querySelectorAll('img.ft-att-thumb')];
-      if (imgs.length) {
-        const gallery = imgs.map(img => ({ src: img.getAttribute('src'), name: img.getAttribute('alt') || '' }));
-        openImagePreview(gallery[0].src, gallery[0].name, gallery);
-      }
+      // 附件清单从**数据**取：一格只渲染主位之后，DOM 里捞永远只有一张
+      const att = attachmentContext(row, field);
+      att.openAt(att.gallery[0]);
       return;
     }
     startCellEdit(field, row, cell);
@@ -4849,6 +5102,27 @@ function onHostDblClick(event) {
 
 // 右键：列 → 列菜单；行 → 行菜单
 function onHostContextMenu(event) {
+  // 右键附件（缩略图 / 文件胶囊）= 针对**这一个附件**的菜单，不是整格的。
+  // 「删掉这一张图」只有这里能给：整格菜单的「清空」会把一格 5 个附件一起清掉，
+  // 那不是用户右键一张图的意思。
+  const attEl = event.target.closest('img.ft-att-thumb, .ft-file-chip');
+  if (attEl) {
+    const cell = attEl.closest('.sh-cell');
+    const field = state.fields.find(item => item.key === cell?.dataset.key);
+    const row = state.rows.find(item => String(item.id) === String(cell?.dataset.row));
+    if (field?.type === 'attachment' && row) {
+      const att = attachmentContext(row, field);
+      // 主位只画一个：右键胶囊按路径认，右键缩略图就是首项
+      const want = attEl.classList.contains('ft-file-chip') ? attEl.dataset.path : att.gallery[0]?.path;
+      const item = att.gallery.find(entry => entry.path && entry.path === want) || att.gallery[0];
+      if (item) {
+        event.preventDefault();
+        event.stopPropagation();
+        openAttachmentMenu(attEl, item, att.actions);
+        return;
+      }
+    }
+  }
   const th = event.target.closest('.sh-th[data-key]');
   if (th) {
     const field = state.fields.find(item => item.key === th.dataset.key);

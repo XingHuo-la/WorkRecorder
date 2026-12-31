@@ -1074,9 +1074,6 @@ body[data-skin="v4"] #note-empty-new-btn { display: none !important; }
 
    旧版每张卡片都带图标 + 标题 + 一句解释 + 卡片投影，四张卡片叠下来
    是四个说明框，真正要改的开关反而看不见。v4 只留「组名 + 一行一条」。
-
-   「空当接龙」三条偏好直接收掉：文案自己写着「与游戏页面的『选项』菜单
-   保持同步」—— 同一组开关在两处出现，设置页这一份就是重复。
    ===================================================================== */
 
 body[data-skin="v4"] #subview-settings .settings-page-head {
@@ -1194,9 +1191,6 @@ body[data-skin="v4"] #subview-settings .settings-switch:checked::after {
   transform: translateX(18px) !important;
   background: var(--v4-solid-ink) !important;
 }
-
-/* 游戏偏好：同组开关在游戏「选项」里已有一份，这里不再重复 */
-body[data-skin="v4"] #subview-settings .settings-card[aria-labelledby="settings-freecell-title"] .settings-toggle-row { display: none !important; }
 
 body[data-skin="v4"] #subview-settings .settings-data-panel {
   display: grid !important;

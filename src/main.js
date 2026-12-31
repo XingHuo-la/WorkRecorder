@@ -8,11 +8,10 @@ import { setAutoRowMax } from './rowMetrics.js';
 import { initQuickCapture } from './quickCapture.js';
 import { countTodayItems, renderTodayTimeline } from './todayTimeline.js';
 import { initSearchModule } from './search.js';
-import { initFreeCellModule } from './freecell.js';
 import { initNotesEditor, flushBeforeLeave, refreshNotesCache, getNotesCache, openNote } from './notesEditor.js';
 import { initNotesModule } from './notes.js';
 import { setNotesDataPathProvider } from './notesStore.js';
-import { initSheetPage, openSheetTab, locateRow, getSheetList, onSheetListChange, openNewSheet, currentSheetId, openCurrentSheetMenu, openSheetMenuFor, refreshSheetList, toast, openPopoverSimple, closeAllPanels } from './sheetPage.js';
+import { initSheetPage, openSheetTab, locateRow, getSheetList, onSheetListChange, openNewSheet, currentSheetId, openCurrentSheetMenu, openSheetMenuFor, refreshSheetList, flushSheetEdits, refreshSheetView, toast, openPopoverSimple, closeAllPanels } from './sheetPage.js';
 // 表 / 视图分层：列表与视图页签都在这一层拼装。
 // sheetPage 只管「表格形态怎么画」，不负责「这张表有几种看法」。
 import {
@@ -39,6 +38,7 @@ import { initCommandPalette } from './commandPalette.js';
 import { flushDrawerBody, openRowDrawer } from './rowDrawer.js';
 import { escapeHtml } from './htmlUtils.js';
 import { initBoardPage, flushBoard, setBoardAdapter } from './board.js';
+import { initBoardHub, flushBoardHub } from './boardHub.js';
 import { bindUndoShortcuts } from './undoCore.js';
 import { installSaveGuard } from './saveGuard.js';
 // 换页 = 抽屉跳转栈作废（T09）。main 是唯一知道「现在在哪一页」的地方。
@@ -187,7 +187,6 @@ async function initApp() {
   safeRun('quick-capture', initQuickCapture);
   safeRun('search', initSearchModule);
   safeRun('command-palette', initCommandPalette);
-  safeRun('freecell', initFreeCellModule);
   safeRun('dashboard-chrome', setupDashboardChrome);
 
   // 关窗口前把抽屉里还没落库的正文再刷一次。
@@ -196,6 +195,7 @@ async function initApp() {
   // 这是 best-effort：进程被强杀时救不回来 —— 真正的保证是「关抽屉即保存」。
   window.addEventListener('beforeunload', () => {
     void flushDrawerBody();
+    void flushBeforeLeave();
   });
 
   // 全局事件 1：点击空白处收起所有三点菜单
@@ -306,10 +306,6 @@ function setupDashboardChrome() {
     recordCount.textContent = total ? `${total} 条` : '';
   }
 
-  // 空当接龙不占导航位，但功能保留在设置里 —— 它是「不想删，但不该和表格并列」的东西。
-  document.getElementById('open-freecell-btn')?.addEventListener('click', () => {
-    window.__wrRouteTo?.('nav-freecell');
-  });
 }
 
 // ==========================================
@@ -579,16 +575,16 @@ function setupRouting() {
   setupSidebarCollapse();
   document.getElementById('enter-btn')?.addEventListener('click', () => { landingView.style.display = 'none'; workspaceView.style.display = 'flex'; });
 
-  // 路由表（v4）：主导航只留 表格 / 白板 / 笔记。
+  // 路由表（v4）：主导航是 表格 / 看板 / 画布 / 笔记。
   //  - 表格 = subview-timeline：基础表 + 用户自建表，用页内的表 tab 条并列切换
+  //  - 看板 = subview-boards：多表聚合板块，形态由 boardTypes 注册
   //  - 今天 / 工作台不再作为页面；「今天」变成表格上的筛选 chip
-  //  - freecell 保留视图，无按钮
   const routes = [
     { id: 'nav-table', view: 'subview-timeline' },
+    { id: 'nav-boards', view: 'subview-boards' },
     { id: 'nav-board', view: 'subview-board' },
     { id: 'nav-notes', view: 'subview-notes' },
-    { id: 'nav-settings', view: 'subview-settings' },
-    { id: 'nav-freecell', view: 'subview-freecell' }
+    { id: 'nav-settings', view: 'subview-settings' }
   ].map(route => ({
     id: route.id,
     btn: document.getElementById(route.id),
@@ -599,11 +595,25 @@ function setupRouting() {
   // 「用样式表默认值」的视图一律给空字符串。
   //   notes     → #subview-notes 是 flex 两栏壳（9.7 层，不能带 !important）
   //   board     → .bd-view 是 fixed + flex
-  const VIEW_DISPLAY = { 'nav-notes': '', 'nav-board': 'flex' };
+  //   boards    → 看板页也是整屏壳：flex 列 + 自己滚
+  const VIEW_DISPLAY = { 'nav-notes': '', 'nav-board': 'flex', 'nav-boards': 'flex' };
 
   const show = async (id) => {
     const target = routes.find(route => route.id === id);
     if (!target) return;
+
+    // 离开表格页前把单元格草稿落库：隐藏的表格页如果还留着未保存改动，
+    // 切去看板/笔记后再回来（或关窗）都可能撞上旧草稿 / 旧行。
+    const tableView = document.getElementById('subview-timeline');
+    if (tableView && tableView.style.display !== 'none' && id !== 'nav-table') {
+      try {
+        const saved = await flushSheetEdits();
+        if (!saved) {
+          toast('表格还有改动没保存成功，先留在当前页', 'danger');
+          return;
+        }
+      } catch (error) { logToFile('error', `表格草稿刷盘失败: ${error?.stack || error}`); }
+    }
 
     // 离开笔记页前先把未保存的草稿刷到磁盘
     const notesView = document.getElementById('subview-notes');
@@ -616,7 +626,12 @@ function setupRouting() {
     const boardView = document.getElementById('subview-board');
     const leavingBoard = boardView && boardView.style.display !== 'none' && id !== 'nav-board';
     if (leavingBoard) {
-      try { await flushBoard(); } catch (error) { logToFile('error', `白板落库失败: ${error?.stack || error}`); }
+      try { await flushBoard(); } catch (error) { logToFile('error', `画布落库失败: ${error?.stack || error}`); }
+    }
+    // 离开看板页：清掉刷新定时器与浮层菜单（没有未落库草稿）
+    const boardsView = document.getElementById('subview-boards');
+    if (boardsView && boardsView.style.display !== 'none' && id !== 'nav-boards') {
+      try { flushBoardHub(); } catch (error) { logToFile('error', `看板清理失败: ${error?.stack || error}`); }
     }
 
     // 离开表格页 = 抽屉里那条线索断了（T09）。栈留着的话，在设置页按 Esc
@@ -652,7 +667,10 @@ function setupRouting() {
       try { await window.__wrRefreshRecordTable?.(); } catch (error) { logToFile('error', `表格刷新失败: ${error?.stack || error}`); }
     }
     if (id === 'nav-board') {
-      try { await initBoardPage(); } catch (error) { logToFile('error', `白板初始化失败: ${error?.stack || error}`); }
+      try { await initBoardPage(); } catch (error) { logToFile('error', `画布初始化失败: ${error?.stack || error}`); }
+    }
+    if (id === 'nav-boards') {
+      try { await initBoardHub(); } catch (error) { logToFile('error', `看板初始化失败: ${error?.stack || error}`); }
     }
   };
 
@@ -745,6 +763,7 @@ function setupRecordsView() {
   let currentViews = [];     // 这张表的视图（第一个是默认「表格」，删不掉）
   let currentViewId = null;  // 当前激活的视图
   let currentView = null;    // 激活的视图对象（改配置时直接改它，避免多处各存一份）
+  let lastAppliedForm = null; // 上一帧画的是哪种形态（用来判断表格/非表格之间的切换）
   // 非表格形态要一次性拿全字段+行（看板要按列分组、画廊要挑封面）。
   // 切表就作废，避免把 A 表的行画进 B 表。
   let viewData = { tableId: null, fields: [], rows: [] };
@@ -823,6 +842,7 @@ function setupRecordsView() {
     if (!table) return false;
     current = `table:${table.id}`;
     currentTable = table;
+    lastAppliedForm = null;
 
     if (titleEl) titleEl.textContent = table.name;
     // 空字符串 = 回到样式表默认值，不写死 display（早期层有 !important，硬写会被压）
@@ -924,6 +944,21 @@ function setupRecordsView() {
     // 这一帧认死一张表：下面交给视图层的回调绑定它，而不是「当前表」这个还会变的状态。
     // 不这么做，一次跨表之后的撤销会把旧行的值写进新表。
     const table = currentTable;
+    const nextForm = view.form || 'table';
+    const prevForm = lastAppliedForm;
+    // 表格形态 ⇄ 看板/画廊/日历：两边读写同一批行，但各自缓存一份。
+    //  - 离开表格：先把草稿落库并作废非表格缓存，免得看板还拿着旧值；
+    //  - 回到表格：重读一次库，免得 sheetPage 的旧行在下次保存时覆盖别处的改动。
+    if (prevForm === 'table' && nextForm !== 'table') {
+      const saved = await flushSheetEdits();
+      if (!saved) {
+        toast('表格还有改动没保存成功，先不切换视图', 'danger');
+        return;
+      }
+      viewData = { tableId: null, fields: [], rows: [] };
+    }
+    const needRefreshSheet = prevForm && prevForm !== 'table' && nextForm === 'table';
+    lastAppliedForm = nextForm;
     currentViewId = view.id;
     currentView = view;
     try {
@@ -950,6 +985,17 @@ function setupRecordsView() {
     // 「＋ 新建」也一起收：它唤起的是全局录入浮层，写完只刷新表格，视图这边不会变。
     // 看板每栏自带「＋ 新建」（还能顺手带上分组值），顶栏不需要再来一个。
     if (toolsEl) toolsEl.style.display = preset && !sheetGrid && tableForm ? 'flex' : 'none';
+
+    // 从看板/画廊/日历切回表格：现在 pane 已经可见，重读库并重画（隐藏态量不到行高）
+    if (tableForm && needRefreshSheet) {
+      try {
+        const ok = await refreshSheetView();
+        if (!ok) toast('表格刷新失败，稍后再试', 'danger');
+      } catch (error) {
+        logToFile('error', `[records-view] 切回表格刷新失败: ${error?.stack || error}`);
+        toast('表格刷新失败，稍后再试', 'danger');
+      }
+    }
 
     if (!tableForm) {
       const data = await loadViewData(table);
@@ -1046,6 +1092,14 @@ function setupRecordsView() {
   };
 
   const backToList = async () => {
+    // 回表库前把当前表的草稿落库：库里的行数/下次重开都以库为准，
+    // 不刷就会被下一次 openSheet 的整份重读覆盖掉。
+    const saved = await flushSheetEdits();
+    if (!saved) {
+      toast('表格还有改动没保存成功，先留在当前表', 'danger');
+      return;
+    }
+    lastAppliedForm = null;
     setMode('list');
     current = '';
     currentTable = null;
@@ -1335,14 +1389,13 @@ function setupRecordsView() {
     viewData = { tableId: null, fields: [], rows: [] };
     await applyView(currentView);
   };
-  // 命令面板「新建表格」：先回表格页，再拉起工作表原有的新建弹层
-  window.__wrNewSheet = () => {
-    window.__wrRouteTo?.('nav-table');
-    setTimeout(() => {
-      setMode('list');
-      renderLibrary();
-      openNewSheet();
-    }, 80);
+  // 命令面板「新建表格」：先等路由切到表格页（show 是 async 的，固定 setTimeout
+  // 在慢机器上会抢在列表读完之前弹窗），再拉起工作表原有的新建弹层
+  window.__wrNewSheet = async () => {
+    try { await window.__wrRouteTo?.('nav-table'); } catch (error) { /* 路由失败下面照常试 */ }
+    setMode('list');
+    renderLibrary();
+    openNewSheet();
   };
 
   const boot = async () => {

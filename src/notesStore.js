@@ -463,53 +463,121 @@ export async function openNoteExternally(absPath, appPath) {
  * 笔记数 > 800 时可改走「查 note_record 拿 rel_path → notes_read_many 批量读」，
  * 本期不实现（一次扫盘单次 IPC 仍快于 N+1）。
  */
-export async function syncNoteIndex(notes, dbExecute) {
+export async function syncNoteIndex(notes, dbExecute, dbQuery) {
   if (!Array.isArray(notes) || typeof dbExecute !== 'function') return;
 
   try {
-    // 索引很小（个人笔记量级），全量重建最简单也最不容易出不一致
+    // 有 dbQuery 时走增量：每次自动保存都全量 DELETE + 逐篇重插，笔记一多
+    // 就是几百次写库 IPC（还会把索引短暂清空）。增量只写真正变了的那几条。
+    if (typeof dbQuery === 'function') {
+      await syncNoteIndexIncremental(notes, dbExecute, dbQuery);
+      return;
+    }
+
+    // 索引很小（个人笔记量级），全量重建最简单也最不容易出不一致；
+    // 旧调用方（只传了 dbExecute）继续走这条。
     await dbExecute('DELETE FROM note_index', []);
     await dbExecute('DELETE FROM note_record', []);
 
     for (const note of notes) {
       const rel = String(note?.rel_path || '');
       if (!rel) continue;
-
+      await writeNoteIndexRow(note, rel, dbExecute);
       const ids = normalizeRecordIds(note?.record_ids ?? note?.record_id);
-      const linked = ids.length > 0;
-
-      const params = [
-        rel,
-        note.title || '',
-        note.note_type || 'idea',
-        note.status || 'usable',
-        note.tag || '',
-        note.sub_tag || '',
-      ];
-      if (linked) params.push(ids[0]);
-      params.push(note.created_at || '', note.updated_at || '');
-
-      await dbExecute(
-        `INSERT OR REPLACE INTO note_index
-         (rel_path, title, note_type, status, tag, sub_tag, record_id, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ${linked ? '?' : 'NULL'}, ?, ?)`,
-        params
-      );
-
-      if (linked) {
-        // 一篇一次多值 INSERT：把 IPC 次数压到「1 + 篇数」而不是「1 + 关联数」。
-        // 主键 (rel_path, record_id) + INSERT OR IGNORE 让重复行在数据库层就不可能存在。
-        const placeholders = ids.map(() => '(?, ?)').join(', ');
-        const values = ids.flatMap(id => [rel, id]);
-        await dbExecute(
-          `INSERT OR IGNORE INTO note_record (rel_path, record_id) VALUES ${placeholders}`,
-          values
-        );
-      }
+      if (ids.length) await writeNoteRecordLinks(rel, ids, dbExecute);
     }
   } catch (error) {
     // 索引只是加速列表与搜索，同步失败不影响笔记本身。
     // 但要往日志文件里写一笔：否则「列表有笔记、搜索找不到」没法排查。
     logToFile('warn', `笔记索引同步失败（不影响笔记本身）: ${error?.stack || error}`);
+  }
+}
+
+/** 一篇笔记写 note_index（record_id 取关联里的最小 id，仅作 v1.1 兼容投影）。 */
+async function writeNoteIndexRow(note, rel, dbExecute) {
+  const ids = normalizeRecordIds(note?.record_ids ?? note?.record_id);
+  const linked = ids.length > 0;
+  const params = [
+    rel,
+    note.title || '',
+    note.note_type || 'idea',
+    note.status || 'usable',
+    note.tag || '',
+    note.sub_tag || '',
+  ];
+  if (linked) params.push(ids[0]);
+  params.push(note.created_at || '', note.updated_at || '');
+  await dbExecute(
+    `INSERT OR REPLACE INTO note_index
+     (rel_path, title, note_type, status, tag, sub_tag, record_id, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ${linked ? '?' : 'NULL'}, ?, ?)`,
+    params
+  );
+}
+
+async function writeNoteRecordLinks(rel, ids, dbExecute) {
+  if (!ids.length) return;
+  // 一篇一次多值 INSERT：把 IPC 次数压到「1 + 篇数」而不是「1 + 关联数」。
+  // 主键 (rel_path, record_id) + INSERT OR IGNORE 让重复行在数据库层就不可能存在。
+  const placeholders = ids.map(() => '(?, ?)').join(', ');
+  const values = ids.flatMap(id => [rel, id]);
+  await dbExecute(`INSERT OR IGNORE INTO note_record (rel_path, record_id) VALUES ${placeholders}`, values);
+}
+
+async function syncNoteIndexIncremental(notes, dbExecute, dbQuery) {
+  const rows = await dbQuery(
+    'SELECT rel_path, title, note_type, status, tag, sub_tag, record_id, created_at, updated_at FROM note_index',
+    []
+  );
+  const linkedRows = await dbQuery('SELECT rel_path, record_id FROM note_record', []);
+  const existingRows = new Map();
+  for (const row of Array.isArray(rows) ? rows : []) existingRows.set(String(row.rel_path), row);
+  const existingLinks = new Map();
+  for (const row of Array.isArray(linkedRows) ? linkedRows : []) {
+    const rel = String(row.rel_path);
+    const list = existingLinks.get(rel) || [];
+    list.push(Number(row.record_id));
+    existingLinks.set(rel, list);
+  }
+
+  const seen = new Set();
+  for (const note of notes) {
+    const rel = String(note?.rel_path || '');
+    if (!rel) continue;
+    seen.add(rel);
+    const ids = normalizeRecordIds(note?.record_ids ?? note?.record_id);
+    const prevRow = existingRows.get(rel);
+    const prevProjection =
+      prevRow && prevRow.record_id != null && String(prevRow.record_id).trim() !== ''
+        ? Number(prevRow.record_id)
+        : null;
+    const rowChanged =
+      !prevRow ||
+      String(prevRow.title ?? '') !== String(note.title || '') ||
+      String(prevRow.note_type ?? '') !== String(note.note_type || 'idea') ||
+      String(prevRow.status ?? '') !== String(note.status || 'usable') ||
+      String(prevRow.tag ?? '') !== String(note.tag || '') ||
+      String(prevRow.sub_tag ?? '') !== String(note.sub_tag || '') ||
+      prevProjection !== (ids.length ? ids[0] : null) ||
+      String(prevRow.created_at ?? '') !== String(note.created_at || '') ||
+      String(prevRow.updated_at ?? '') !== String(note.updated_at || '');
+
+    if (rowChanged) await writeNoteIndexRow(note, rel, dbExecute);
+
+    const prevLinks = (existingLinks.get(rel) || []).slice().sort((a, b) => a - b);
+    const linksChanged = prevLinks.length !== ids.length || prevLinks.some((id, i) => id !== ids[i]);
+    if (linksChanged) {
+      await dbExecute('DELETE FROM note_record WHERE rel_path = ?', [rel]);
+      if (ids.length) await writeNoteRecordLinks(rel, ids, dbExecute);
+    }
+  }
+
+  // 磁盘上已经没有的笔记：把索引里的残留行一起清掉（分批，别撞 SQLite 参数上限）
+  const stale = [...new Set([...existingRows.keys(), ...existingLinks.keys()])].filter(rel => !seen.has(rel));
+  for (let i = 0; i < stale.length; i += 200) {
+    const batch = stale.slice(i, i + 200);
+    const marks = batch.map(() => '?').join(', ');
+    await dbExecute(`DELETE FROM note_record WHERE rel_path IN (${marks})`, batch);
+    await dbExecute(`DELETE FROM note_index WHERE rel_path IN (${marks})`, batch);
   }
 }

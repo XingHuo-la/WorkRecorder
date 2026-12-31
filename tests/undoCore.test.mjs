@@ -194,5 +194,46 @@ console.log('\n[9] 无效条目');
   eq('栈仍为空', stack.depth, 0);
 }
 
+
+// ---------- 10. 连撤 / 连重（Excel 的历史下拉） ----------
+console.log('\n[10] 连撤 / 连重');
+{
+  const stack = createUndoStack();
+  const cell = makeCell('v0');
+  for (let i = 1; i <= 4; i += 1) {
+    const before = cell.get();
+    const after = `v${i}`;
+    cell.set(after);
+    stack.push({ label: `第 ${i} 步`, undo: () => cell.set(before), redo: () => cell.set(after) });
+  }
+  eq('四条历史', stack.peek().map(e => e.label), ['第 1 步', '第 2 步', '第 3 步', '第 4 步']);
+  eq('连撤两步', await stack.undoMany(2), 2);
+  eq('值回到 v2', cell.get(), 'v2');
+  eq('栈剩两条', stack.depth, 2);
+  eq('重做列表最近的一条在前', stack.peekFuture().map(e => e.label), ['第 3 步', '第 4 步']);
+  eq('连重一步', await stack.redoMany(1), 1);
+  eq('值回到 v3', cell.get(), 'v3');
+  eq('再连重十步只做到头', await stack.redoMany(10), 1);
+  eq('值到 v4', cell.get(), 'v4');
+  eq('重做链已空', stack.canRedo, false);
+  stack.clear();
+  eq('清空后连撤返回 0', await stack.undoMany(3), 0);
+}
+
+// ---------- 11. 连撤遇到失败就停 ----------
+console.log('\n[11] 连撤失败即停');
+{
+  const stack = createUndoStack();
+  const log = [];
+  stack.push({ label: 'A', undo: () => log.push('A') });
+  stack.push({ label: 'B', undo: () => { log.push('B'); throw new Error('写库失败'); } });
+  stack.push({ label: 'C', undo: () => log.push('C') });
+  let threw = false;
+  try { await stack.undoMany(3); } catch { threw = true; }
+  eq('失败会抛出来', threw, true);
+  eq('只撤到失败那步就停', log, ['C', 'B']);
+  eq('失败的那步留在栈里', stack.peek().map(e => e.label), ['A', 'B']);
+}
+
 console.log(`\n结果：${pass} passed, ${fail} failed`);
 if (fail) process.exitCode = 1;

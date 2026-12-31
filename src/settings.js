@@ -29,26 +29,6 @@ function describeUpdateError(error) {
 }
 
 let showAllInactive = false;
-const FREECELL_PREFERENCES = [
-  { settingId: 'setting-freecell-auto-foundation', gameId: 'freecell-auto-foundation', key: 'workRecorder:freecellAutoFoundation', defaultValue: true },
-  { settingId: 'setting-freecell-count-undo', gameId: 'freecell-count-undo', key: 'workRecorder:freecellCountUndo', defaultValue: true },
-  { settingId: 'setting-freecell-timer-on-deal', gameId: 'freecell-timer-on-deal', key: 'workRecorder:freecellTimerOnDeal', defaultValue: false }
-];
-
-function setupFreeCellPreferences() {
-  FREECELL_PREFERENCES.forEach(preference => {
-    const settingInput = document.getElementById(preference.settingId);
-    if (!settingInput || settingInput.dataset.bound === '1') return;
-    const stored = localStorage.getItem(preference.key);
-    settingInput.checked = stored === null ? preference.defaultValue : stored === '1';
-    settingInput.addEventListener('change', () => {
-      localStorage.setItem(preference.key, settingInput.checked ? '1' : '0');
-      const gameInput = document.getElementById(preference.gameId);
-      if (gameInput && gameInput.checked !== settingInput.checked) gameInput.checked = settingInput.checked;
-    });
-    settingInput.dataset.bound = '1';
-  });
-}
 // ==========================================
 // 🛠️ 核心引擎：注入色彩与背景到 DOM
 // ==========================================
@@ -163,7 +143,6 @@ export async function applySavedThemeFromDB() {
 export function initSettingsModule() {
   if (!appData.settings) appData.settings = {};
   if (!appData.settings.active_tags) appData.settings.active_tags = [...appData.tags]; 
-  setupFreeCellPreferences();
 
   // ==========================================
   // 🎨 全新主题与管理中心 (左右并列布局)

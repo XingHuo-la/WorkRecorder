@@ -56,7 +56,7 @@ const Z_MAX = 2.4;
 // 不动 record 表、不迁移历史数据。
 // 默认白板不可删：它是所有「没有归属」便签的兜底，删了就没地方落。
 const BOARDS_KEY = 'boards';
-const DEFAULT_BOARD = { id: 'default', name: '默认白板', created_at: '' };
+const DEFAULT_BOARD = { id: 'default', name: '默认画布', created_at: '' };
 
 // 自动布局（没有 _bd 的记录）。列数乘间距必须大于 DEFAULT_W，否则便签会叠。
 const AUTO_ORIGIN = 44;
@@ -234,6 +234,10 @@ async function loadBoards() {
   }
   const next = Array.isArray(list) ? list.filter(item => item && item.id && item.name) : [];
   if (!next.some(item => item.id === 'default')) next.unshift({ ...DEFAULT_BOARD });
+  // 白板已改称「画布」：老库里默认项的名字顺手迁过来，不然界面上新旧混着叫
+  for (const item of next) {
+    if (item.id === 'default' && item.name === '默认白板') item.name = '默认画布';
+  }
   state.boards = next;
   if (!state.boards.some(item => item.id === state.boardId)) state.boardId = 'default';
 }
@@ -286,7 +290,7 @@ function renderLibrary() {
       </div>`;
   }).join('');
   const countEl = document.getElementById('bd-lib-count');
-  if (countEl) countEl.textContent = `${state.boards.length} 块白板`;
+  if (countEl) countEl.textContent = `${state.boards.length} 块画布`;
   const emptyEl = document.getElementById('bd-lib-empty');
   if (emptyEl) emptyEl.style.display = state.boards.length > 1 ? 'none' : '';
 }
@@ -309,7 +313,7 @@ function promptBoardName(title, initial) {
     window.showModal(
       title,
       `<div class="sh-modal">
-         <label class="sh-label">白板名称</label>
+         <label class="sh-label">画布名称</label>
          <input type="text" class="sh-input" data-name value="${escapeHtml(initial || '')}" />
        </div>`,
       body => {
@@ -330,26 +334,31 @@ function promptBoardName(title, initial) {
 }
 
 async function createBoard() {
-  const name = await promptBoardName('新建白板', `白板 ${state.boards.length + 1}`);
+  const name = await promptBoardName('新建画布', `画布 ${state.boards.length + 1}`);
   if (!name) return;
   const id = `b_${Date.now().toString(36)}`;
   state.boards.push({ id, name, created_at: '' });
   try {
     await saveBoards();
   } catch (error) {
+    // 写库失败要把内存里的也撤掉，否则列表上多出一块重启就消失的空画布
+    state.boards = state.boards.filter(item => item.id !== id);
     logToFile('error', `[board] 保存白板列表失败: ${error?.stack || error}`);
+    return;
   }
   await openBoard(id);
 }
 
 async function renameBoard(board) {
   if (!board) return;
-  const name = await promptBoardName('重命名白板', board.name);
+  const name = await promptBoardName('重命名画布', board.name);
   if (!name || name === board.name) return;
+  const beforeName = board.name;
   board.name = name;
   try {
     await saveBoards();
   } catch (error) {
+    board.name = beforeName;
     logToFile('error', `[board] 保存白板列表失败: ${error?.stack || error}`);
     return;
   }
@@ -365,13 +374,16 @@ async function deleteBoard(board) {
   if (!board || board.id === 'default') return;
   const count = state.boardCounts.get(board.id) || 0;
   const body = count
-    ? `<p style="margin:0;">删除「${escapeHtml(board.name)}」？它的 ${count} 张便签会回到「默认白板」，记录本身不会删。</p>`
-    : `<p style="margin:0;">删除「${escapeHtml(board.name)}」？这块白板还是空的。</p>`;
-  window.showModal?.('删除白板', body, null, async () => {
+    ? `<p style="margin:0;">删除「${escapeHtml(board.name)}」？它的 ${count} 张便签会回到「默认画布」，记录本身不会删。</p>`
+    : `<p style="margin:0;">删除「${escapeHtml(board.name)}」？这块画布还是空的。</p>`;
+  window.showModal?.('删除画布', body, null, async () => {
+    const beforeBoards = state.boards;
     state.boards = state.boards.filter(item => item.id !== board.id);
     try {
       await saveBoards();
     } catch (error) {
+      // 保存失败就恢复内存列表：否则弹窗还开着，底下的列表却已经没有这块板了
+      state.boards = beforeBoards;
       logToFile('error', `[board] 保存白板列表失败: ${error?.stack || error}`);
       return false;
     }
@@ -395,7 +407,7 @@ function openLibMenu(anchor, board) {
   el.className = 'lib-menu';
   el.innerHTML = `
     <button type="button" data-act="rename">重命名</button>
-    <button type="button" data-act="delete" class="is-danger">删除白板</button>`;
+    <button type="button" data-act="delete" class="is-danger">删除画布</button>`;
   document.body.appendChild(el);
   const rect = anchor.getBoundingClientRect();
   el.style.left = `${Math.max(8, Math.min(rect.right - 148, window.innerWidth - 156))}px`;
@@ -833,6 +845,9 @@ async function flushDirty() {
       note.hasPos = true;
       changes.push({ id, before, after: nextCustom });
     } catch (error) {
+      // 保存失败要把这条位置放回待保存队列：以前直接丢掉 ⇒ 没落库、退出时也不提示
+      if (!state.dirty.has(id)) state.dirty.set(id, pos);
+      clearTimeout(saveTimer);
       logToFile('error', `[board] 保存便签 #${id} 失败: ${error?.stack || error}`);
       if (dom?.saveBox) {
         dom.saveBox.classList.remove('busy');
@@ -939,8 +954,8 @@ function endEdit(cancel = false) {
   if (next === (note.title || '')) return;
 
   note.title = next;
-  // 空便签不写库（它可能是刚创建还没写字的），也就不会污染记录列表
-  if (!next) return;
+  // 清空文字也要写库：以前直接 return，库里还留着旧标题，
+  // 界面上便签是空的、一刷新旧文字又回来了。新便签本来就是空标题，写空无害。
   patchRecord(note.id, { title: next })
     .then(() => flashSaved())
     .catch(error => logToFile('error', `[board] 保存便签正文失败 #${note.id}: ${error?.stack || error}`));
@@ -1419,7 +1434,7 @@ function bindMenu() {
     }
     if (act === 'drawer') {
       try {
-        openRowDrawer({ recordId: note.id, subtitle: '白板便签' });
+        openRowDrawer({ recordId: note.id, subtitle: '画布便签' });
       } catch (error) {
         logToFile('error', `[board] 打开详情失败: ${error?.stack || error}`);
       }
@@ -1607,7 +1622,7 @@ function bindKeys() {
         const id = [...state.sel][0];
         if (state.sel.size === 1 && id) {
           e.preventDefault();
-          openRowDrawer({ recordId: id, subtitle: '白板便签' });
+          openRowDrawer({ recordId: id, subtitle: '画布便签' });
         }
         break;
       }
@@ -1677,7 +1692,7 @@ registerDirtySource({
   name: 'board',
   hasPending: () => state.dirty.size > 0,
   save: () => flushDirty(),
-  describe: () => (state.dirty.size ? `白板上有 ${state.dirty.size} 张便签的位置没保存` : ''),
+  describe: () => (state.dirty.size ? `画布上有 ${state.dirty.size} 张便签的位置没保存` : ''),
 });
 
 /** 路由切进白板时调用：重扫一次，让别处新建的记录也能上画布。 */

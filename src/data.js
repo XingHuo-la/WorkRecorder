@@ -56,20 +56,23 @@ export async function loadData() {
         await dbExecute("INSERT OR IGNORE INTO tags (name, is_active) VALUES (?, ?)", [DEFAULT_TAG, true]);
         tagsRes.unshift({ name: DEFAULT_TAG });
     }
-    const subTagsRes = await dbQuery("SELECT main_tag, name FROM sub_tags");
-    const settingsRes = await dbQuery("SELECT key, value FROM settings");
-    const todosRes = await dbQuery("SELECT * FROM todos");
-    const logsRes = await dbQuery("SELECT * FROM logs ORDER BY date DESC, time DESC");
-
-    // 笔记已改为「文件优先」：正文只存在磁盘 .md 文件里。
-    // 这里读取文件清单作为 appData.notes，保持对旧调用方的兼容。
-    let notesRes = [];
-    try {
-      const { listNotes } = await import('./notesStore.js');
-      notesRes = await listNotes();
-    } catch (error) {
-      console.warn('笔记文件读取失败，降级为空列表:', error);
-    }
+    // 互不依赖的四次读取 + 笔记清单一起并发：启动阶段少等 4 个串行 IPC 往返。
+    const notesPromise = (async () => {
+      try {
+        const { listNotes } = await import('./notesStore.js');
+        return await listNotes();
+      } catch (error) {
+        console.warn('笔记文件读取失败，降级为空列表:', error);
+        return [];
+      }
+    })();
+    const [subTagsRes, settingsRes, todosRes, logsRes, notesRes] = await Promise.all([
+        dbQuery("SELECT main_tag, name FROM sub_tags"),
+        dbQuery("SELECT key, value FROM settings"),
+        dbQuery("SELECT * FROM todos"),
+        dbQuery("SELECT * FROM logs ORDER BY date DESC, time DESC"),
+        notesPromise,
+    ]);
 
     // 组装成旧版 UI 认识的 appData 格式（平滑过渡魔法）
     appData = {
