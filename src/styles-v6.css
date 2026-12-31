@@ -1749,3 +1749,92 @@ body[data-skin="v4"] .lib-menu .bh-menu-title {
   color: var(--v4-text-3);
   font-size: 11px;
 }
+
+
+/* =========================================================================
+   单元格格式面板修复（2026-12-31）
+   ① 色块被 v3 全局 button 背景（0,1,2 + !important）压成同一块灰，选了也看不出
+   ② 选中态 / 活动态的 background 简写把格子自己的 --cell-bg 盖掉
+   ========================================================================= */
+
+body[data-ui="v3"] .sh-fmtpanel .sh-fmt-swatch {
+  background: var(--sw, transparent) !important;
+  min-height: 0 !important;
+}
+
+body[data-ui="v3"] .sh-fmtpanel .sh-fmt-swatch.is-none {
+  background: repeating-linear-gradient(
+    45deg,
+    transparent 0 3px,
+    color-mix(in srgb, var(--text-muted) 32%, transparent) 3px 4px
+  ) !important;
+}
+
+body[data-ui="v3"] .sh-fmtpanel .sh-fmt-opt:hover {
+  background: var(--overlay-light) !important;
+  color: var(--text-main) !important;
+}
+
+body[data-ui="v3"] .sh-fmtpanel .sh-fmt-opt.is-on {
+  border-color: color-mix(in srgb, var(--color-primary) 45%, transparent) !important;
+  background: color-mix(in srgb, var(--color-primary) 16%, transparent) !important;
+  color: var(--color-primary) !important;
+}
+
+/* 自定义颜色入口：看起来是一只色谱圆环按钮，实际输入是盖在上面的原生 input[type=color] */
+body[data-ui="v3"] .sh-fmtpanel .sh-fmt-picker {
+  position: relative !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 20px !important;
+  height: 20px !important;
+  min-height: 0 !important;
+  padding: 0 !important;
+  border: 1px solid var(--border-medium) !important;
+  border-radius: 5px !important;
+  background: var(--pick, conic-gradient(from 0deg, #f87171, #fbbf24, #4ade80, #60a5fa, #c084fc, #f87171)) !important;
+  cursor: pointer !important;
+  overflow: hidden !important;
+}
+
+body[data-ui="v3"] .sh-fmtpanel .sh-fmt-picker-plus {
+  color: #fff !important;
+  font-size: 12px !important;
+  line-height: 1 !important;
+  text-shadow: 0 0 2px rgba(0, 0, 0, .65) !important;
+  pointer-events: none !important;
+}
+
+body[data-ui="v3"] .sh-fmtpanel .sh-fmt-color {
+  position: absolute !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  opacity: 0 !important;
+  cursor: pointer !important;
+}
+
+body[data-ui="v3"] .sh-fmtpanel .sh-fmt-picker.is-on {
+  outline: 2px solid var(--color-primary) !important;
+  outline-offset: 1px !important;
+}
+
+body[data-skin="v4"] .sheet-pane .sh-table .sh-cell.has-bg.is-sel {
+  background-color: var(--cell-bg) !important;
+  background-image: linear-gradient(
+    color-mix(in srgb, var(--color-text) 9%, transparent),
+    color-mix(in srgb, var(--color-text) 9%, transparent)
+  ) !important;
+}
+
+body[data-skin="v4"] .sheet-pane .sh-table .sh-cell.has-bg.is-active {
+  background-color: var(--cell-bg) !important;
+  background-image: linear-gradient(
+    color-mix(in srgb, var(--color-text) 13%, transparent),
+    color-mix(in srgb, var(--color-text) 13%, transparent)
+  ) !important;
+}

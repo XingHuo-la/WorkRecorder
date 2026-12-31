@@ -1,17 +1,14 @@
 import { loadData, appData, dbQueryStrict, dbExecuteStrict } from './data.js';
 import { logToFile, markLogReady } from './logger.js';
-import { initTodoModule } from './todo.js';
-import { initLogModule, renderHistoryList } from './log.js';
-import { initTimelineModule, renderTimeline } from './timeline.js';
+import { askBeforeLeave } from './saveGuard.js';
 import { initSettingsModule } from './settings.js';
 import { setAutoRowMax } from './rowMetrics.js';
 import { initQuickCapture } from './quickCapture.js';
 import { countTodayItems, renderTodayTimeline } from './todayTimeline.js';
 import { initSearchModule } from './search.js';
 import { initNotesEditor, flushBeforeLeave, refreshNotesCache, getNotesCache, openNote } from './notesEditor.js';
-import { initNotesModule } from './notes.js';
 import { setNotesDataPathProvider } from './notesStore.js';
-import { initSheetPage, openSheetTab, locateRow, getSheetList, onSheetListChange, openNewSheet, currentSheetId, openCurrentSheetMenu, openSheetMenuFor, refreshSheetList, flushSheetEdits, refreshSheetView, toast, openPopoverSimple, closeAllPanels } from './sheetPage.js';
+import { initSheetPage, openSheetTab, locateRow, getSheetList, onSheetListChange, openNewSheet, currentSheetId, openCurrentSheetMenu, openSheetMenuFor, refreshSheetList, refreshSheetView, discardSheetEdits, toast, openPopoverSimple, closeAllPanels } from './sheetPage.js';
 // 表 / 视图分层：列表与视图页签都在这一层拼装。
 // sheetPage 只管「表格形态怎么画」，不负责「这张表有几种看法」。
 import {
@@ -176,13 +173,10 @@ async function initApp() {
   safeRun('records-view', setupRecordsView);
   safeRun('routing', setupRouting);
   safeRun('legacy-tabs', setupTabs);
-  safeRun('todo', initTodoModule);
-  safeRun('log', initLogModule);
-  safeRun('history-render', renderHistoryList);
-  safeRun('notes-form', initNotesModule);
+  // 旧页面的表单（待办 / 记录 / 笔记 / 时间线）已随工作台下线，不再启动它们的初始化；
+  // 笔记编辑器是现役模块，不在此列。
   safeRun('notes-editor', initNotesEditor);
   safeRun('today-timeline', renderTodayTimeline);
-  safeRun('timeline', initTimelineModule);
   safeRun('settings', initSettingsModule);
   safeRun('quick-capture', initQuickCapture);
   safeRun('search', initSearchModule);
@@ -602,17 +596,16 @@ function setupRouting() {
     const target = routes.find(route => route.id === id);
     if (!target) return;
 
-    // 离开表格页前把单元格草稿落库：隐藏的表格页如果还留着未保存改动，
+    // 离开表格页前先处理单元格草稿：有未保存改动就弹三选一（保存 / 不保存 / 取消），
+    // 不再静默保存；取消 = 留在当前页。隐藏的表格页如果还留着未保存改动，
     // 切去看板/笔记后再回来（或关窗）都可能撞上旧草稿 / 旧行。
     const tableView = document.getElementById('subview-timeline');
     if (tableView && tableView.style.display !== 'none' && id !== 'nav-table') {
       try {
-        const saved = await flushSheetEdits();
-        if (!saved) {
-          toast('表格还有改动没保存成功，先留在当前页', 'danger');
-          return;
-        }
-      } catch (error) { logToFile('error', `表格草稿刷盘失败: ${error?.stack || error}`); }
+        const verdict = await askBeforeLeave();
+        if (verdict === 'cancel') return;
+        if (verdict === 'discard') await discardSheetEdits();
+      } catch (error) { logToFile('error', `表格草稿处理失败: ${error?.stack || error}`); }
     }
 
     // 离开笔记页前先把未保存的草稿刷到磁盘
@@ -840,6 +833,15 @@ function setupRecordsView() {
   const openDetail = async key => {
     const table = sheetList.find(item => `table:${item.id}` === String(key)) || null;
     if (!table) return false;
+    // 已经在另一张表里：换表前先处理未保存改动（保存 / 不保存 / 取消）。
+    // 不在这里问的话，下面先改了页头/currentTable，再被表格页弹窗取消，
+    // 就会出现「页头是新表、内容是旧表」。取消返回 true：对调用方来说这次「已处理完」，
+    // 别再走 __wrOpenSheet 的退回分支把弹窗问第二遍。
+    if (currentTable && String(currentTable.id) !== String(table.id)) {
+      const verdict = await askBeforeLeave();
+      if (verdict === 'cancel') return true;
+      if (verdict === 'discard') await discardSheetEdits();
+    }
     current = `table:${table.id}`;
     currentTable = table;
     lastAppliedForm = null;
@@ -950,11 +952,9 @@ function setupRecordsView() {
     //  - 离开表格：先把草稿落库并作废非表格缓存，免得看板还拿着旧值；
     //  - 回到表格：重读一次库，免得 sheetPage 的旧行在下次保存时覆盖别处的改动。
     if (prevForm === 'table' && nextForm !== 'table') {
-      const saved = await flushSheetEdits();
-      if (!saved) {
-        toast('表格还有改动没保存成功，先不切换视图', 'danger');
-        return;
-      }
+      const verdict = await askBeforeLeave();
+      if (verdict === 'cancel') return;
+      if (verdict === 'discard') await discardSheetEdits();
       viewData = { tableId: null, fields: [], rows: [] };
     }
     const needRefreshSheet = prevForm && prevForm !== 'table' && nextForm === 'table';
@@ -1092,13 +1092,10 @@ function setupRecordsView() {
   };
 
   const backToList = async () => {
-    // 回表库前把当前表的草稿落库：库里的行数/下次重开都以库为准，
-    // 不刷就会被下一次 openSheet 的整份重读覆盖掉。
-    const saved = await flushSheetEdits();
-    if (!saved) {
-      toast('表格还有改动没保存成功，先留在当前表', 'danger');
-      return;
-    }
+    // 回表库前先问一句：有未保存改动 → 保存 / 不保存 / 取消（库里的行数/下次重开都以库为准）。
+    const verdict = await askBeforeLeave();
+    if (verdict === 'cancel') return;
+    if (verdict === 'discard') await discardSheetEdits();
     lastAppliedForm = null;
     setMode('list');
     current = '';

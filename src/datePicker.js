@@ -49,9 +49,10 @@ export function openDatePicker(anchorEl, options = {}) {
   const parsed = parseDateValue(value, fallbackPrecision);
   const today = new Date();
   let viewYear = parsed.hasValue ? parsed.year : today.getFullYear();
-  let viewMonth = parsed.hasValue ? parsed.month - 1 : today.getMonth();
+  // 只到年 / 只到月的值没有月、日段：拿 1 月 1 日占位，选择器仍然能正常打开
+  let viewMonth = parsed.hasValue ? (parsed.month ?? 1) - 1 : today.getMonth();
   let viewMode = 'day'; // day | month
-  let selected = parsed.hasValue ? new Date(parsed.year, parsed.month - 1, parsed.day) : null;
+  let selected = parsed.hasValue ? new Date(parsed.year, (parsed.month ?? 1) - 1, parsed.day ?? 1) : null;
   // 时/分/秒 三段始终都留着：切精度只改「显示哪几段 / 写几位」，
   // 不把已经填好的秒洗掉 —— 否则「秒→分→秒」来回切一次，秒就没了。
   const draft = { hour: parsed.hour, minute: parsed.minute, second: parsed.second };
@@ -73,9 +74,11 @@ export function openDatePicker(anchorEl, options = {}) {
   el.setAttribute('aria-label', '选择日期与精度');
   document.body.appendChild(el);
 
+  // 只到年 / 月 / 日的档位没有「时间」这一行；到时只有小时一段。
+  const DATE_ONLY_LEVELS = ['year', 'month', 'day'];
   const timeRowHtml = () => {
-    if (precision === 'day') return '';
-    const units = precision === 'second' ? ['hour', 'minute', 'second'] : ['hour', 'minute'];
+    if (DATE_ONLY_LEVELS.includes(precision)) return '';
+    const units = precision === 'second' ? ['hour', 'minute', 'second'] : precision === 'hour' ? ['hour'] : ['hour', 'minute'];
     return `<div class="sh-dp-time">
       <span class="sh-dp-time-label">时间</span>
       ${units
@@ -155,7 +158,11 @@ export function openDatePicker(anchorEl, options = {}) {
   };
 
   // 最终写库的串：日取选中（没选就用今天），时分秒取草稿，按当前精度决定写几位。
+  // 只到年 / 只到月这两档没有「日」可点：值直接取当前翻到的年 / 月（viewYear / viewMonth），
+  // 滚轮与左右箭头就是改值本身。
   const composed = () => {
+    if (precision === 'year') return formatDateValue({ year: viewYear }, 'year');
+    if (precision === 'month') return formatDateValue({ year: viewYear, month: viewMonth + 1 }, 'month');
     const base = selected || new Date(today.getFullYear(), today.getMonth(), today.getDate());
     return formatDateValue(
       { year: base.getFullYear(), month: base.getMonth() + 1, day: base.getDate(), ...draft },
@@ -163,11 +170,14 @@ export function openDatePicker(anchorEl, options = {}) {
     );
   };
 
+  const yearMonthOnly = () => precision === 'year' || precision === 'month';
+
   const commit = () => {
+    const next = composed();
     // 什么都没动就一个字都不写。空值例外 —— 空值点确定就是要落一个日期，
     // 那本身就是「改了」，不能因为 dirty 还是 false 就吞掉。
-    if (!dirty && parsed.hasValue) { closeDatePicker(); return; }
-    const next = composed();
+    // 只到年 / 只到月的档没有 draft，改值只体现为 next ≠ originalRaw。
+    if (!dirty && parsed.hasValue && !yearMonthOnly()) { closeDatePicker(); return; }
     if (next !== originalRaw) onPick?.(next);
     closeDatePicker();
   };
@@ -258,8 +268,8 @@ export function openDatePicker(anchorEl, options = {}) {
       viewYear = y;
       viewMonth = m - 1;
       dirty = true;
-      // 只到日的格子：点一天就是点完了，不用再点确定。
-      if (precision === 'day') commit();
+      // 只到年 / 月 / 日的格子：点一天就是点完了，不用再点确定。
+      if (DATE_ONLY_LEVELS.includes(precision)) commit();
       else { paint(); el.querySelector('.sh-dp-day.is-on')?.focus?.(); }
       return;
     }
@@ -268,7 +278,7 @@ export function openDatePicker(anchorEl, options = {}) {
       viewYear = selected.getFullYear();
       viewMonth = selected.getMonth();
       dirty = true;
-      if (precision === 'day') commit();
+      if (DATE_ONLY_LEVELS.includes(precision)) commit();
       else { paint(); el.querySelector('.sh-dp-day.is-on')?.focus?.(); }
       return;
     }

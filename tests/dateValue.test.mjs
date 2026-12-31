@@ -32,7 +32,10 @@ const eq = (name, actual, expected) => ok(name, actual === expected, `实际 ${J
 
 // ---- 1. 精度由字符串形状自证 ----
 {
+  eq('年', precisionOf('2026'), 'year');
+  eq('月', precisionOf('2026-11'), 'month');
   eq('日', precisionOf('2026-11-18'), 'day');
+  eq('时', precisionOf('2026-11-18 16'), 'hour');
   eq('分', precisionOf('2026-11-18 16:30'), 'minute');
   eq('秒', precisionOf('2026-11-18 16:30:22'), 'second');
   eq('T 分隔也认', precisionOf('2026-11-18T16:30:22'), 'second');
@@ -59,6 +62,23 @@ const eq = (name, actual, expected) => ok(name, actual === expected, `实际 ${J
   eq('只到日：时归零', dayOnly.hour, 0);
   eq('只到日：精度', dayOnly.precision, 'day');
 
+  const yearOnly = parseDateValue('2026');
+  eq('只到年：hasValue', yearOnly.hasValue, true);
+  eq('只到年：精度', yearOnly.precision, 'year');
+  eq('只到年：月为空', yearOnly.month, null);
+  eq('只到年：日为空', yearOnly.day, null);
+
+  const monthOnly = parseDateValue('2026-11');
+  eq('只到月：精度', monthOnly.precision, 'month');
+  eq('只到月：月', monthOnly.month, 11);
+  eq('只到月：日为空', monthOnly.day, null);
+
+  const hourOnly = parseDateValue('2026-11-18 16');
+  eq('到时：精度', hourOnly.precision, 'hour');
+  eq('到时：时', hourOnly.hour, 16);
+  eq('到时：分归零', hourOnly.minute, 0);
+  eq('到时：秒归零', hourOnly.second, 0);
+
   const empty = parseDateValue('', 'second');
   eq('空值：hasValue', empty.hasValue, false);
   eq('空值：保留列默认精度', empty.precision, 'second');
@@ -67,7 +87,12 @@ const eq = (name, actual, expected) => ok(name, actual === expected, `实际 ${J
 // ---- 3. 格式化：三位一体，不多写也不少写 ----
 {
   const parts = { year: 2026, month: 11, day: 18, hour: 16, minute: 30, second: 22 };
+  eq('年', formatDateValue(parts, 'year'), '2026');
+  eq('月', formatDateValue(parts, 'month'), '2026-11');
+  eq('月补零', formatDateValue({ year: 2026, month: 1 }, 'month'), '2026-01');
   eq('日', formatDateValue(parts, 'day'), '2026-11-18');
+  eq('时', formatDateValue(parts, 'hour'), '2026-11-18 16');
+  eq('时补零', formatDateValue({ year: 2026, month: 1, day: 5, hour: 9 }, 'hour'), '2026-01-05 09');
   eq('分', formatDateValue(parts, 'minute'), '2026-11-18 16:30');
   eq('秒', formatDateValue(parts, 'second'), '2026-11-18 16:30:22');
   eq('补零', formatDateValue({ year: 2026, month: 1, day: 5, hour: 9, minute: 3, second: 7 }, 'second'), '2026-01-05 09:03:07');
@@ -76,7 +101,7 @@ const eq = (name, actual, expected) => ok(name, actual === expected, `实际 ${J
 
 // ---- 4. 回归：原样进出不能掉精度 ----
 {
-  ['2026-11-18', '2026-11-18 16:30', '2026-11-18 16:30:22'].forEach(value => {
+  ['2026', '2026-11', '2026-11-18', '2026-11-18 16', '2026-11-18 16:30', '2026-11-18 16:30:22'].forEach(value => {
     const parsed = parseDateValue(value);
     eq(`原样回写 ${value}`, formatDateValue(parsed, parsed.precision), value);
   });
@@ -98,8 +123,12 @@ const eq = (name, actual, expected) => ok(name, actual === expected, `实际 ${J
 // ---- 6. 列默认精度：新键优先，老键 dateOnly 兼容 ----
 {
   const field = options => ({ key: 'd', type: 'date', options: JSON.stringify(options) });
+  eq('新键 year', fieldPrecisionOf(field({ precision: 'year' })), 'year');
+  eq('新键 month', fieldPrecisionOf(field({ precision: 'month' })), 'month');
   eq('新键 day', fieldPrecisionOf(field({ precision: 'day' })), 'day');
+  eq('新键 hour', fieldPrecisionOf(field({ precision: 'hour' })), 'hour');
   eq('新键 second', fieldPrecisionOf(field({ precision: 'second' })), 'second');
+  eq('未知精度退回 minute', fieldPrecisionOf(field({ precision: 'week' })), 'minute');
   eq('没配置默认到分', fieldPrecisionOf(field({})), 'minute');
   eq('老键 dateOnly=true → day', fieldPrecisionOf(field({ dateOnly: true })), 'day');
   eq('老键 dateOnly=false → minute', fieldPrecisionOf(field({ dateOnly: false })), 'minute');
@@ -111,14 +140,17 @@ const eq = (name, actual, expected) => ok(name, actual === expected, `实际 ${J
 // ---- 7. 日历里新建一行时补的默认值 ----
 {
   const field = precision => ({ key: 'd', type: 'date', options: JSON.stringify({ precision }) });
+  eq('到年', dayValueForPrecision(field('year'), '2026-11-18'), '2026');
+  eq('到月', dayValueForPrecision(field('month'), '2026-11-18'), '2026-11');
   eq('只到日', dayValueForPrecision(field('day'), '2026-11-18'), '2026-11-18');
+  eq('到时', dayValueForPrecision(field('hour'), '2026-11-18'), '2026-11-18 00');
   eq('到分', dayValueForPrecision(field('minute'), '2026-11-18'), '2026-11-18 00:00');
   eq('到秒', dayValueForPrecision(field('second'), '2026-11-18'), '2026-11-18 00:00:00');
 }
 
 // ---- 8. 精度常量本身 ----
 {
-  eq('三档', PRECISION_LEVELS.join(','), 'day,minute,second');
+  eq('六档', PRECISION_LEVELS.join(','), 'year,month,day,hour,minute,second');
   eq('未知值退回回退档', normalizePrecision('week', 'second'), 'second');
   eq('回退档也未知 → minute', normalizePrecision('week', 'nope'), 'minute');
   eq('已知值原样', normalizePrecision('day', 'minute'), 'day');

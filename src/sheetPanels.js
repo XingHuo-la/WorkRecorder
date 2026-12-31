@@ -15,6 +15,8 @@ import { escapeHtml } from './htmlUtils.js';
 import { convertSrc } from './attachmentOps.js';
 // 跳转栈只需要一个「关掉当前层」的回调，这里注入；navigation 不反过来依赖 UI。
 import { setNavCloser } from './navigation.js';
+// 日期列默认精度：与表格 / 选择器共用同一套档位（年 / 月 / 日 / 时 / 分 / 秒）
+import { fieldPrecisionOf } from './dateValue.js';
 // 选项面板要把「这一列里已有的值」补成选项，判断逻辑在 fieldCheck（纯函数，可单测）。
 import { optionsFromValues, filterUnmatchedStats } from './fieldCheck.js';
 import {
@@ -619,7 +621,15 @@ export function openAttachmentSourceMenu(anchorEl, handlers = {}) {
 // ==========================================
 // 单元格格式面板（底色 / 对齐 / 换行）
 // ==========================================
-const CELL_BG_SWATCHES = ['', '#0f172a', '#1e293b', '#334155', '#7f1d1d', '#14532d', '#1e3a8a', '#4c1d95', '#78350f'];
+// 底色色谱：'' = 无底色；其后为常用浅/深色。最后一个块是原生取色器（任意色）。
+// 注意这一排在 v3 下会被全局 button 背景盖掉，styles-v6.css 里有对应的覆盖规则。
+const CELL_BG_SWATCHES = [
+  '',
+  '#0f172a', '#1e293b', '#334155', '#7f1d1d', '#14532d', '#1e3a8a', '#4c1d95', '#78350f',
+  '#fee2e2', '#ffedd5', '#fef9c3', '#dcfce7', '#dbeafe', '#ede9fe', '#fce7f3', '#f1f5f9',
+];
+const HEX6 = /^#[0-9a-f]{6}$/i;
+const hex6 = value => (HEX6.test(String(value || '')) ? String(value).toLowerCase() : '');
 
 export function openCellFormatPanel(anchor, { field, columnFormat = {}, cellFormat = {} }, handlers = {}) {
   let merged = { ...columnFormat, ...cellFormat };
@@ -634,6 +644,10 @@ export function openCellFormatPanel(anchor, { field, columnFormat = {}, cellForm
     <div class="sh-fmt-label">底色</div>
     <div class="sh-fmt-swatches">
       ${CELL_BG_SWATCHES.map(color => `<button type="button" class="sh-fmt-swatch${color ? '' : ' is-none'}" data-bg="${color}" title="${color || '无底色'}"${color ? ` style="--sw:${color}"` : ''}></button>`).join('')}
+      <label class="sh-fmt-picker" title="自定义颜色（色谱）">
+        <input type="color" class="sh-fmt-color" data-bg-custom value="${hex6(merged.bg) || '#dbeafe'}" aria-label="自定义颜色" />
+        <span class="sh-fmt-picker-plus" aria-hidden="true">＋</span>
+      </label>
     </div>
     <div class="sh-fmt-label">水平对齐</div>
     <div class="sh-fmt-row">
@@ -663,9 +677,18 @@ export function openCellFormatPanel(anchor, { field, columnFormat = {}, cellForm
   const paint = () => {
     el.querySelectorAll('[data-bg]').forEach(btn => {
       const color = btn.dataset.bg;
-      const on = color ? merged.bg === color : !merged.bg;
+      const on = color ? String(merged.bg || '').toLowerCase() === color.toLowerCase() : !merged.bg;
       btn.classList.toggle('is-on', on);
     });
+    const custom = el.querySelector('[data-bg-custom]');
+    if (custom) {
+      const cur = hex6(merged.bg);
+      if (cur) custom.value = cur;
+      const picker = custom.closest('.sh-fmt-picker');
+      const isCustom = Boolean(cur) && !CELL_BG_SWATCHES.includes(cur);
+      picker?.classList.toggle('is-on', isCustom);
+      picker?.style.setProperty('--pick', isCustom ? cur : '');
+    }
     el.querySelectorAll('[data-h]').forEach(btn => btn.classList.toggle('is-on', merged.h === btn.dataset.h));
     el.querySelectorAll('[data-v]').forEach(btn => btn.classList.toggle('is-on', merged.v === btn.dataset.v));
     el.querySelectorAll('[data-wrap]').forEach(btn => {
@@ -678,7 +701,19 @@ export function openCellFormatPanel(anchor, { field, columnFormat = {}, cellForm
   };
   paint();
 
+  // 原生取色器：拖动时连续触发 input，合并后交给 setCellFormat（写库有 350ms 防抖）
+  el.addEventListener('input', event => {
+    const input = event.target.closest?.('[data-bg-custom]');
+    if (!input) return;
+    const color = hex6(input.value);
+    if (!color) return;
+    merged = { ...merged, bg: color };
+    handlers.set?.({ bg: color });
+    paint();
+  });
+
   el.addEventListener('click', event => {
+    if (event.target.closest?.('.sh-fmt-picker')) return;
     const bg = event.target.closest('[data-bg]');
     if (bg) {
       merged = { ...merged, bg: bg.dataset.bg || undefined };
@@ -748,10 +783,13 @@ const rgbText = hex => {
   return rgb ? `rgb(${rgb.r}, ${rgb.g}, ${rgb.b})` : '';
 };
 
-// 日期列默认精度的三档。文案用「只到日 / 到分 / 到秒」而不是「日 / 分 / 秒」——
+// 日期列默认精度的六档。文案用「到年 / 到月 / 只到日 / 到时 / 到分 / 到秒」而不是单字——
 // 这一行是在解释「空白格会长成什么样」，得读得出来。
 const DATE_PRECISION_CHOICES = [
+  { value: 'year', label: '到年' },
+  { value: 'month', label: '到月' },
   { value: 'day', label: '只到日' },
+  { value: 'hour', label: '到时' },
   { value: 'minute', label: '到分' },
   { value: 'second', label: '到秒' },
 ];
@@ -784,12 +822,7 @@ export function openFieldPanel({ field = null, sheetName, tables = [], selfTable
     type: field?.type || 'text',
     wrap: config.wrap === true,
     // 日期列的默认精度（老键 dateOnly=true 读成 day，不改老数据）
-    precision:
-      config.precision === 'day' || config.precision === 'second'
-        ? config.precision
-        : config.dateOnly === true
-          ? 'day'
-          : 'minute',
+    precision: field ? fieldPrecisionOf(field) : 'minute',
     options: Array.isArray(config.options) ? config.options.map(item => ({ ...item })) : [],
     // 关联字段：指向哪张表 + 单选/多选。默认指向「当前这张表」——
     // 最常见的是「这条任务的父任务」「同一批里的上一条」，指自己那张表。
@@ -870,7 +903,7 @@ export function openFieldPanel({ field = null, sheetName, tables = [], selfTable
                    `<button type="button" class="sh-seg-item${state.precision === item.value ? ' is-on' : ''}" data-dateprecision="${item.value}">${item.label}</button>`
                ).join('')}
              </div>
-             <div class="sh-hint">只决定<b>空白格</b>从哪一档开始。已经填好的格子各记各的精度，也能在选择器里单独改 —— 同一列里「只到日 / 到分 / 到秒」可以混着来。</div>`
+             <div class="sh-hint">只决定<b>空白格</b>从哪一档开始。已经填好的格子各记各的精度，也能在选择器里单独改 —— 同一列里「到年 / 到月 / 只到日 / 到时 / 到分 / 到秒」可以混着来。</div>`
           : ''
       }
 
@@ -987,12 +1020,17 @@ export function openFieldPanel({ field = null, sheetName, tables = [], selfTable
 
   const sampleValue = () => {
     switch (state.type) {
-      case 'date':
-        return state.precision === 'day'
-          ? '2026-11-10'
-          : state.precision === 'second'
-            ? '2026-11-10 09:30:45'
-            : '2026-11-10 09:30';
+      case 'date': {
+        const sample = {
+          year: '2026',
+          month: '2026-11',
+          day: '2026-11-10',
+          hour: '2026-11-10 09',
+          minute: '2026-11-10 09:30',
+          second: '2026-11-10 09:30:45',
+        };
+        return sample[state.precision] || '2026-11-10 09:30';
+      }
       case 'number': return 42;
       case 'checkbox': return true;
       case 'select':

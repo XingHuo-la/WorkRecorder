@@ -16,7 +16,7 @@ import { mountFillHandle, mountRowResizer } from './gridGestures.js';
 import { undoStack } from './undoCore.js';
 import { undoControlsHtml, mountUndoControls } from './undoUi.js';
 // 保存与关窗提示共用同一个「有没有未保存改动」判断（见 saveGuard）
-import { registerDirtySource } from './saveGuard.js';
+import { registerDirtySource, askBeforeLeave } from './saveGuard.js';
 // 自动行的行高：量「这一行所有单元格的内容」（含图片）+ 按设置封顶，都在 rowMetrics 里
 import { syncAutoRows } from './rowMetrics.js';
 import { renderCell, openCellEditor, renderFieldIcon, FIELD_TYPE_LABELS, attachmentGallery } from './fieldTypes.js';
@@ -761,11 +761,6 @@ function toolbarHtml() {
     : '';
 
   return `<div class="sh-toolbar">
-    <div class="sh-views" role="tablist">
-      <button type="button" class="sh-view is-active" role="tab" aria-selected="true">表格</button>
-      <button type="button" class="sh-view" data-soon="看板视图还没做，先专注表格" role="tab" aria-selected="false">看板</button>
-      <button type="button" class="sh-view" data-soon="日历视图还没做，先专注表格" role="tab" aria-selected="false">日历</button>
-    </div>
     <span class="sh-tool-sep"></span>
     ${undoControlsHtml()}
     <span class="sh-tool-sep"></span>
@@ -1035,6 +1030,24 @@ export async function openSheetTab(sheetId) {
   await openSheet(sheetId);
 }
 
+/**
+ * 丢掉当前表格的未保存改动，并把内存里的行重新读回库里的样子。
+ * 用在「离开」时用户选了「不保存，直接离开」之后：不读回来，
+ * 页面上还留着那几行改过的值，回来一看像是已经保存过了。
+ */
+export async function discardSheetEdits() {
+  if (!isSheetStoreReady() || !state.sheet) return;
+  drafts.clear();
+  try {
+    state.rows = await readTableRows(state.sheet);
+    drafts.reset(state.rows);
+    state.rowsToken += 1;
+    renderSheet();
+  } catch (error) {
+    console.error('[sheetPage] 丢弃草稿后重读失败', error);
+  }
+}
+
 /** 把当前表格的草稿落库（离开表格视图 / 切到看板/画廊/日历前调）。返回 false = 保存失败。 */
 export async function flushSheetEdits() {
   if (!isSheetStoreReady() || !state.sheet) return true;
@@ -1139,14 +1152,16 @@ export function openCurrentSheetMenu(anchorEl) {
 async function openSheet(sheetId, options = {}) {
   const sheet = state.sheets.find(item => String(item.id) === String(sheetId));
   if (!sheet) return;
-  // 重读前先把这张表的草稿落库：不管是不是同一张表，reloadRows / drafts.reset
-  // 都会整份重读，带着草稿重开同一张表等于把用户的改动静默扔掉。
+  // 重读前先处理这张表的草稿：reloadRows / drafts.reset 会整份重读，
+  // 带着草稿重开等于把用户的改动静默扔掉。有未保存改动 → 三选一（保存 / 不保存 / 取消），
+  // 不再静默保存。选「不保存」时先把内存改回去、再读新表。
   if (drafts.dirty) {
-    const saved = await savePendingRows({ silent: true });
-    if (!saved) {
-      toast('表格还有改动没保存成功，先不要切表', 'danger');
+    const verdict = await askBeforeLeave();
+    if (verdict === 'cancel') {
+      toast('表格还有未保存的改动，先留在当前表', 'info');
       return;
     }
+    if (verdict === 'discard') drafts.clear();
   }
   // 换表就清掉抽屉跳转栈：别的表里的「上一条记录」与这里无关，
   // 留着只会让 Esc 把人带回一张不相干的记录上。
@@ -1194,8 +1209,13 @@ async function openSheet(sheetId, options = {}) {
 
 async function backToLibrary() {
   closeAllPanels();
-  // 回库前把草稿落库：库里显示的是库里的数，带着没保存的改动回去会显示旧值
-  if (drafts.dirty) await savePendingRows({ silent: true });
+  // 回库前问一句：有未保存改动 → 保存 / 不保存 / 取消。库里显示的是库里的数，
+  // 带着没保存的改动回去会显示旧值，所以不保存就要真的丢掉草稿。
+  if (drafts.dirty) {
+    const verdict = await askBeforeLeave();
+    if (verdict === 'cancel') return;
+    if (verdict === 'discard') drafts.clear();
+  }
   state.view = 'library';
   state.sheet = null;
   state.fields = [];
@@ -2689,6 +2709,8 @@ function applyCellFormatToEl(cellEl, field, row) {
   if (fmt.v) cellEl.classList.add(`is-v-${fmt.v}`);
   if (isHexColor(fmt.bg)) cellEl.style.setProperty('--cell-bg', fmt.bg);
   else cellEl.style.removeProperty('--cell-bg');
+  // 有底色的格子：选中/激活态也要保留自己的底色（styles-v6.css 按这个类放行）
+  cellEl.classList.toggle('has-bg', isHexColor(fmt.bg));
   const wrap = fmt.wrap === undefined ? field.type === 'text' && isWrapField(field) : fmt.wrap === true;
   cellEl.classList.toggle('is-wrap', wrap);
   // 行高固定 + 换行：按可用高度重算截断行数。
@@ -2706,21 +2728,6 @@ function applyCellFormatToEl(cellEl, field, row) {
   if (cellEl.isConnected) { syncAutoRows(cellEl); syncClamps(cellEl); }
 }
 
-// 格式改动很频繁（点一下一个色块），350ms 合并成一次写库，拖动/连点都不卡。
-// 定时器必须按行分桶：共用一个定时器时，350ms 内改了两行，前一行永远不会落库。
-const formatSaveTimers = new Map();
-function saveRowSoon(row) {
-  const key = String(row.id);
-  clearTimeout(formatSaveTimers.get(key));
-  formatSaveTimers.set(
-    key,
-    setTimeout(() => {
-      formatSaveTimers.delete(key);
-      writeRow(row).catch(() => toast('格式保存失败', 'danger'));
-    }, 350)
-  );
-}
-
 function setCellFormat(cellEl, field, row, patch) {
   const values = row.values;
   const map = values.__fmt && typeof values.__fmt === 'object' ? { ...values.__fmt } : {};
@@ -2734,7 +2741,9 @@ function setCellFormat(cellEl, field, row, patch) {
   if (Object.keys(map).length) values.__fmt = map;
   else delete values.__fmt;
   applyCellFormatToEl(cellEl, field, row);
-  saveRowSoon(row);
+  // 进草稿层：点完色块立刻就是「● 保存」（不再防抖 350ms），
+  // 紧接着按 Ctrl+S / 切走时不会丢掉这几百毫秒里的格式改动。
+  writeRow(row);
 }
 
 function clearCellFormat(cellEl, field, row) {
@@ -2743,7 +2752,9 @@ function clearCellFormat(cellEl, field, row) {
     if (!Object.keys(row.values.__fmt).length) delete row.values.__fmt;
   }
   applyCellFormatToEl(cellEl, field, row);
-  saveRowSoon(row);
+  // 进草稿层：点完色块立刻就是「● 保存」（不再防抖 350ms），
+  // 紧接着按 Ctrl+S / 切走时不会丢掉这几百毫秒里的格式改动。
+  writeRow(row);
 }
 
 async function applyFormatToColumn(field, format) {
@@ -5184,9 +5195,6 @@ function onHostClick(event) {
     const cellEl = badEl.closest('.sh-cell');
     if (cellEl) { openMismatchFix(cellEl); return; }
   }
-
-  const soon = event.target.closest('[data-soon]');
-  if (soon) { toast(soon.dataset.soon, 'info'); return; }
 
   const actEl = event.target.closest('[data-act]');
   if (actEl) {

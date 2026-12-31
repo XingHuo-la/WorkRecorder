@@ -72,8 +72,8 @@ async function quitApp() {
   window.close();
 }
 
-/** 三选一：保存并退出 / 不保存退出 / 取消。 */
-function askSaveBeforeClose(summary) {
+/** 三选一：保存 / 不保存 / 取消。`leaving` 决定文案（关窗 vs 离开当前表 / 页面）。 */
+function askUnsaved(summary, { leaving = false } = {}) {
   return new Promise(resolve => {
     const overlay = document.createElement('div');
     overlay.className = 'custom-modal-overlay';
@@ -81,18 +81,23 @@ function askSaveBeforeClose(summary) {
     const lines = summary.length
       ? summary.map(text => `<div>· ${text}</div>`).join('')
       : '<div>· 还有改动没有写进数据库</div>';
+    const lead = leaving
+      ? '下面这些改动还没写进数据库，现在离开就找不回来了：'
+      : '下面这些改动还没写进数据库，直接关掉就找不回来了：';
+    const discardLabel = leaving ? '不保存，直接离开' : '不保存，直接退出';
+    const saveLabel = leaving ? '保存并继续' : '保存并退出';
 
     overlay.innerHTML = `
       <div class="custom-modal" style="width:520px;max-width:92vw;">
         <h3 style="margin:0 0 10px;color:var(--text-main);font-size:16px;">有未保存的更改</h3>
         <p style="margin:0 0 10px;color:var(--text-main);font-size:13px;line-height:1.8;">
-          下面这些改动还没写进数据库，直接关掉就找不回来了：
+          ${lead}
         </p>
         <div style="background:var(--overlay-light);border-radius:8px;padding:10px 12px;font-size:13px;color:var(--text-main);line-height:1.9;">${lines}</div>
         <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:18px;border-top:1px dashed var(--border-medium);padding-top:14px;">
           <button type="button" data-act="cancel" class="btn btn-ghost" style="width:auto;padding:8px 16px;margin:0;">取消</button>
-          <button type="button" data-act="discard" class="btn btn-ghost" style="width:auto;padding:8px 16px;margin:0;color:#e5484d;">不保存，直接退出</button>
-          <button type="button" data-act="save" class="btn btn-primary" style="width:auto;padding:8px 20px;margin:0;">保存并退出</button>
+          <button type="button" data-act="discard" class="btn btn-ghost" style="width:auto;padding:8px 16px;margin:0;color:#e5484d;">${discardLabel}</button>
+          <button type="button" data-act="save" class="btn btn-primary" style="width:auto;padding:8px 20px;margin:0;">${saveLabel}</button>
         </div>
       </div>`;
 
@@ -121,6 +126,28 @@ function askSaveBeforeClose(summary) {
     document.body.appendChild(overlay);
     overlay.querySelector('[data-act="save"]')?.focus();
   });
+}
+
+/**
+ * 离开当前上下文（切页 / 切表 / 切视图形态 / 回表库）前的统一询问。
+ *
+ * 没有待保存改动 → 'proceed'（直接走，不问）。
+ * 有 → 弹三选一：
+ *   'proceed'  保存成功（或本来就没有），调用方可以继续离开；
+ *   'discard'  用户选了「不保存，直接离开」——调用方必须把草稿丢掉再走；
+ *   'cancel'   用户取消（或保存失败），调用方留在原地。
+ *
+ * @returns {Promise<'proceed' | 'discard' | 'cancel'>}
+ */
+export async function askBeforeLeave() {
+  if (!hasPendingChanges()) return 'proceed';
+  const choice = await askUnsaved(pendingSummary(), { leaving: true });
+  if (choice === 'cancel') return 'cancel';
+  if (choice === 'save') {
+    const ok = await saveAllPending();
+    return ok ? 'proceed' : 'cancel';
+  }
+  return 'discard';
 }
 
 /**
@@ -154,7 +181,7 @@ export function installSaveGuard() {
       await quitApp().catch(() => { closing = false; });
       return;
     }
-    const choice = await askSaveBeforeClose(pendingSummary());
+    const choice = await askUnsaved(pendingSummary());
     if (choice === 'cancel') return;
     if (choice === 'save') {
       const ok = await saveAllPending();

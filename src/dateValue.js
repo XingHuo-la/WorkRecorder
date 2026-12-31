@@ -1,7 +1,10 @@
 // 日期值的精度与格式化 —— 全应用唯一一份。
 //
 // 精度不另存标记，由字符串形状自证：
+//   2026                        → year     只到年
+//   2026-11                     → month    到月
 //   2026-11-18                  → day      只到日
+//   2026-11-18 16               → hour     到时
 //   2026-11-18 16:30            → minute   到分
 //   2026-11-18 16:30:22         → second   到秒
 //   2026-11-18 16:30:22.123456  → micro    到微秒（系统生成的时间戳，见 stampValue.js）
@@ -14,20 +17,21 @@
 // 等于每次在选择器里点一下别的日子就把秒静默截掉 —— 库里已经有 42 条 HH:MM:SS 的值在等着被吃掉。
 // 这一层存在的意义就是让「读 → 算 → 写」全程不丢精度。
 //
-// 微秒是第四档，但它**不是用户能选的档**：只由系统生成（record.created_at 的唯一性要求），
+// 微秒是第七档，但它**不是用户能选的档**：只由系统生成（record.created_at 的唯一性要求），
 // 用户在选择器里动手改时间，改完就是那一格的真实精度（到秒）。
 
 // 用户可以在选择器里主动选的档。微秒不在里面 —— 手编一个微秒值没有意义。
-export const PRECISION_LEVELS = ['day', 'minute', 'second'];
-export const PRECISION_LABELS = { day: '日', minute: '分', second: '秒' };
+export const PRECISION_LEVELS = ['year', 'month', 'day', 'hour', 'minute', 'second'];
+export const PRECISION_LABELS = { year: '年', month: '月', day: '日', hour: '时', minute: '分', second: '秒' };
 
 // 值里可能出现的全部档位（含系统生成的微秒）。
-export const VALUE_PRECISIONS = ['day', 'minute', 'second', 'micro'];
+export const VALUE_PRECISIONS = ['year', 'month', 'day', 'hour', 'minute', 'second', 'micro'];
 export const MICRO_PRECISION = 'micro';
 
 // 允许 1~2 位的月/日/时，是为了兜住手工粘进来的 `2026-1-5 9:30` 这类值。
 // 小数秒 1~6 位都收：系统生成的是定长 6 位，手写 `.5` 也不该被当成非法。
-const FULL = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d{1,6}))?)?)?$/;
+// 年之后再往下一档就必须带连字符（`2026-11`、`2026-11-18`），时间用空格或 T 分隔。
+const FULL = /^(\d{4})(?:-(\d{1,2})(?:-(\d{1,2})(?:[ T](\d{1,2})(?::(\d{2})(?::(\d{2})(?:\.(\d{1,6}))?)?)?)?)?)?$/;
 
 export function pad2(value) {
   const num = Math.trunc(Math.abs(Number(value) || 0));
@@ -48,8 +52,11 @@ export function precisionOf(value, fallback = 'minute') {
   if (!match) return normalizePrecision(fallback);
   if (match[7] != null) return MICRO_PRECISION;
   if (match[6] != null) return 'second';
-  if (match[4] != null) return 'minute';
-  return 'day';
+  if (match[5] != null) return 'minute';
+  if (match[4] != null) return 'hour';
+  if (match[3] != null) return 'day';
+  if (match[2] != null) return 'month';
+  return 'year';
 }
 
 // 统一解析。认不出来时 hasValue=false，但 precision 仍然给一个（列默认），
@@ -65,8 +72,8 @@ export function parseDateValue(value, fallback = 'minute') {
     hasValue: true,
     precision,
     year: Number(match[1]),
-    month: Number(match[2]),
-    day: Number(match[3]),
+    month: match[2] != null ? Number(match[2]) : null,
+    day: match[3] != null ? Number(match[3]) : null,
     hour: match[4] != null ? Number(match[4]) : 0,
     minute: match[5] != null ? Number(match[5]) : 0,
     second: match[6] != null ? Number(match[6]) : 0,
@@ -76,16 +83,20 @@ export function parseDateValue(value, fallback = 'minute') {
   };
 }
 
-// 按精度拼回字符串。day 档刻意不带时间 —— 这是「这一格只到日」的唯一表达方式。
+// 按精度拼回字符串。各档刻意只写自己那几段 —— 这是「这一格精度是哪一档」的唯一表达方式。
 export function formatDateValue(parts, precision) {
-  const base = `${parts.year}-${pad2(parts.month)}-${pad2(parts.day)}`;
   // micro 不在 PRECISION_LEVELS 里，不能走 normalizePrecision（会被降成 minute）
   if (precision === MICRO_PRECISION) {
+    const base = `${parts.year}-${pad2(parts.month)}-${pad2(parts.day)}`;
     const micro = Math.max(0, Math.trunc(Number(parts.micro) || 0));
     return `${base} ${pad2(parts.hour)}:${pad2(parts.minute)}:${pad2(parts.second)}.${String(micro).padStart(6, '0')}`;
   }
   const level = normalizePrecision(precision);
+  if (level === 'year') return String(parts.year);
+  if (level === 'month') return `${parts.year}-${pad2(parts.month)}`;
+  const base = `${parts.year}-${pad2(parts.month)}-${pad2(parts.day)}`;
   if (level === 'day') return base;
+  if (level === 'hour') return `${base} ${pad2(parts.hour)}`;
   const hhmm = `${pad2(parts.hour)}:${pad2(parts.minute)}`;
   if (level === 'minute') return `${base} ${hhmm}`;
   return `${base} ${hhmm}:${pad2(parts.second)}`;
@@ -112,15 +123,18 @@ export function fieldPrecisionOf(field) {
   } catch (error) {
     config = {};
   }
-  if (config.precision === 'day' || config.precision === 'minute' || config.precision === 'second') {
-    return config.precision;
-  }
+  if (PRECISION_LEVELS.includes(config.precision)) return config.precision;
   return config.dateOnly === true ? 'day' : 'minute';
 }
 
-// 「只知道整点」→ 10:00。用于日历视图新建行、以及选择器把精度切到分时补默认值。
+// 日历视图 / 新建行按「列默认精度」补出来的值形状：
+// 只到年 → 2026、到月 → 2026-11、到日 → 2026-11-18，带时间的补 00:00(:00)。
 export function dayValueForPrecision(field, dayKey) {
   const precision = fieldPrecisionOf(field);
-  if (precision === 'day') return dayKey;
-  return precision === 'second' ? `${dayKey} 00:00:00` : `${dayKey} 00:00`;
+  const day = String(dayKey ?? '').slice(0, 10);
+  if (precision === 'year') return day.slice(0, 4);
+  if (precision === 'month') return day.slice(0, 7);
+  if (precision === 'day') return day;
+  if (precision === 'hour') return `${day} 00`;
+  return precision === 'second' ? `${day} 00:00:00` : `${day} 00:00`;
 }

@@ -142,7 +142,7 @@ export function buildCell(field, row, ctx = {}) {
   // 重画 innerHTML 不会把属性冲掉，所以就地编辑提交后前缀还在。
   const treeIndent = Number(ctx.tree?.indent) || 0;
   if (treeIndent) styles.push(`--tree-indent:${treeIndent}px`);
-  const classes = ['sh-cell', wrap ? 'is-wrap' : '', clamp ? 'is-clamped' : '', fmt.h ? `is-h-${fmt.h}` : '', fmt.v ? `is-v-${fmt.v}` : '']
+  const classes = ['sh-cell', wrap ? 'is-wrap' : '', clamp ? 'is-clamped' : '', fmt.h ? `is-h-${fmt.h}` : '', fmt.v ? `is-v-${fmt.v}` : '', isHexColor(fmt.bg) ? 'has-bg' : '']
     .filter(Boolean)
     .join(' ');
   const style = styles.length ? ` style="${styles.join(';')}"` : '';
