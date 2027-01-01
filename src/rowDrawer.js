@@ -28,14 +28,7 @@ import {
   patchRecord,
   isRecordStoreReady,
 } from './recordStore.js';
-import {
-  listNotes,
-  writeNote,
-  addNoteRecord,
-  removeNoteRecord,
-  normalizeRecordIds,
-} from './notesStore.js';
-import { renderMarkdown, extractExcerpt } from './markdown.js';
+import { renderMarkdown } from './markdown.js';
 // 撤销/重做：卡片里的编辑和表格共用同一条历史线（这是「Ctrl+Z 只有一种期望」的前提）
 import { undoStack } from './undoCore.js';
 import { undoControlsHtml, mountUndoControls } from './undoUi.js';
@@ -288,31 +281,9 @@ export function openRowDrawer(opts = {}) {
     bodyEditOriginal: '',
     // 编辑态挂的 window 捕获监听器，退出时必须摘掉（见 teardownBodyEditor）
     bodyKeyCapture: null,
-    // ---- 关联笔记 ----
-    // notesReady 与 recordReady 是**两件独立的事**：正文走 recordStore，笔记走文件系统，
-    // 谁先回来不一定。共用一个标志会让「笔记已经到了但正文没到」时笔记区点不动。
-    // 语义同样统一：false = 数据还没到，此时**任何**笔记操作都直接 return（不猜、不跳空页）。
-    notesReady: false,
-    // 当前记录挂着的笔记（notes_list 里 record_ids 含本记录 id 的那批）
-    notes: [],
-    // 面板态：'' = 收起 / 'create' = 新建 / 'link' = 关联已有
-    notePanel: '',
-    // 关联已有面板的数据源（全量笔记）。只在面板打开时取一次，关掉即丢弃。
-    noteCandidates: null,
-    // 关联已有面板的筛选词
-    noteFilter: '',
-    // 就地预览的笔记（rel_path；'' = 没展开）。点笔记先在这里读，不立刻跳走。
-    notePreviewRel: '',
-    notePreviewToken: 0,
-    // 待确认「改挂」的笔记（已关联到别的记录，需要用户点一下确认）
-    noteMoving: null,
-    // 面板打开时挂的 window 捕获 Esc 监听器
-    noteKeyCapture: null,
-    // 关联字段：被引 id → {title, deleted}。与 notes 同理 ——
+    // 关联字段：被引 id → {title, deleted}。
     // 渲染是同步的，标题必须先在手上；异步补进来之后只重画那几格（不整块重排）。
     relationTitles: new Map(),
-    // 新建中的防连点闸
-    noteCreating: false,
     // 成功类提示条的自动收起定时器（关抽屉时必须清掉）
     hintTimer: null,
     // ---- 字段网格（v1.2）----
@@ -421,24 +392,10 @@ export function openRowDrawer(opts = {}) {
             layout: ctx.cardLayout,
             nameKey,
             titleText: initialTitle,
-            notes: ctx.notes,
             relationTitles: ctx.relationTitles,
           })}
         </div>
       </div>
-
-      <!-- ④ 笔记：标题带计数，空态是一行「＋挂一篇笔记」 -->
-      <section class="rd-block" data-section="notes">
-        <h3 class="rd-h">笔记<span class="rd-h-count" data-notes-count>· 0</span></h3>
-        <div class="rd-notes" data-notes>
-          <span class="rd-empty">加载中…</span>
-        </div>
-        <div class="rd-note-panel" data-notes-panel hidden></div>
-        <div class="rd-notes-foot" data-notes-foot hidden>
-          <button type="button" class="rd-link-btn" data-note-create>新建笔记</button>
-          <button type="button" class="rd-link-btn" data-note-pick-link>挂一篇已有的</button>
-        </div>
-      </section>
 
       <!-- ⑤ 结构：子项 + 挂载的表合成一块，默认收起（两者皆空则整块不出现） -->
       <section class="rd-block" data-section="structure" hidden>
@@ -488,7 +445,6 @@ export function openRowDrawer(opts = {}) {
       void flushDrawerBody();
       teardownBodyEditor(ctx);
       ctx.unbindCardKeys?.();
-      teardownNotePanel(ctx);
       closeMenu(ctx);
       closeTitleFieldMenu(ctx);
       state.open = false;
@@ -874,7 +830,7 @@ function layoutItems(fields, layout) {
 const drawValue = (field, value, extra = {}) =>
   renderCell(field, value, { solidPill: true, ...extra });
 
-function fieldsHtml(gridFields, row, layout, allHidden = false, notes = null, relationTitles = null) {
+function fieldsHtml(gridFields, row, layout, allHidden = false, relationTitles = null) {
   if (!gridFields.length) {
     // 两种空：用户自己收起来了（要告诉他怎么捞回来），或者这个表只有一列而它的值
     // 已经写在大标题上了（没什么可补的，给一句实话，别留一片空白让「字段」这个标题悬着）。
@@ -891,7 +847,7 @@ function fieldsHtml(gridFields, row, layout, allHidden = false, notes = null, re
         <div class="sh-detail-cell sh-cell" data-key="${escapeHtml(field.key)}" data-row="${escapeHtml(row?.id ?? '')}" tabindex="-1">${drawValue(
           field,
           row?.values?.[field.key],
-          { placeholder: field.type === 'attachment' ? '点击添加附件' : field.type === 'note' ? '点击挂笔记' : '点击填写', notes, relationTitles }
+          { placeholder: field.type === 'attachment' ? '点击添加附件' : '点击填写', relationTitles }
         )}</div>
       </div>`;
     })
@@ -929,7 +885,6 @@ function bodyBlocksHtml(ctx) {
       return `${label}<div class="sh-detail-cell sh-cell rd-body-cell" data-key="${escapeHtml(field.key)}"
         data-row="${escapeHtml(ctx.row?.id ?? '')}" tabindex="-1">${drawValue(field, ctx.row?.values?.[field.key], {
           placeholder: '写点什么…',
-          notes: ctx.notes,
           relationTitles: ctx.relationTitles,
         })}</div>`;
     })
@@ -1010,7 +965,6 @@ function renderHeadline(ctx) {
       <div class="sh-detail-cell sh-cell rd-hl-cell" data-key="${escapeHtml(field.key)}"
            data-row="${escapeHtml(ctx.row?.id ?? '')}" tabindex="-1">${drawValue(field, ctx.row?.values?.[field.key], {
              placeholder: '点击填写',
-             notes: ctx.notes,
              relationTitles: ctx.relationTitles,
            })}</div>
     </div>`);
@@ -1483,7 +1437,6 @@ function renderFieldGrid(ctx) {
     layout,
     nameKey: ctx.nameKey,
     titleText,
-    notes: ctx.notes,
     relationTitles: ctx.relationTitles,
   });
   ctx.cardKeys = new Set();
@@ -1611,11 +1564,6 @@ async function hydrate(ctx, token) {
   // recordReady 也要放开 —— 这条路上不会有人再来补正文，不放开就永远不能编辑。
   if (ctx.recordId === null || !isRecordStoreReady()) {
     ctx.recordReady = true;
-    // 没有记录 id 就没有「关联到哪条记录」这件事。整块藏掉，而不是留一个永远点不动的
-    // 「新建笔记 / 关联已有」—— 点了没反应比不显示更让人困惑。
-    const block = section(ctx, 'notes');
-    if (block) block.hidden = true;
-    ctx.notesReady = true;
     return;
   }
 
@@ -1630,7 +1578,6 @@ async function hydrate(ctx, token) {
     loadCrumbs(ctx, token),
     loadChildren(ctx, token),
     loadChildSheets(ctx, token),
-    loadNotes(ctx, token),
     loadRelations(ctx, token),
     loadBacklinks(ctx, token),
   ];
@@ -1673,12 +1620,10 @@ async function applyRecord(ctx, token) {
     ctx.recordReady = true;
     if (!alive(token)) return;
     // 记录已被删除（getRecord 返回 null）：kicker 上说明一句，与 id 相关的区块全部收掉。
-    // 「字段」与「笔记」都靠 id 才有意义，留着一个点不动的空网格比不显示更让人困惑。
+    // 「字段」靠 id 才有意义，留着一个点不动的空网格比不显示更让人困惑。
     appendKicker(ctx, '记录已删除');
     const fieldsBlock = section(ctx, 'fields');
     if (fieldsBlock) fieldsBlock.hidden = true;
-    const notesBlock = section(ctx, 'notes');
-    if (notesBlock) notesBlock.hidden = true;
     return;
   }
   if (!alive(token)) return;
@@ -2082,9 +2027,6 @@ function bindEvents(ctx) {
     event.stopPropagation();
     handler(field, el, { x: event.clientX, y: event.clientY });
   });
-  // 笔记面板的输入框是动态换进来的，用委托绑定（面板重绘后不需要重挂）
-  bodyEl?.addEventListener('input', event => onBodyInput(ctx, event));
-  bodyEl?.addEventListener('keydown', event => onBodyKeydown(ctx, event));
   // 饰框的「位置」下拉、槽位的「用哪一列」下拉 —— select 只有 change，没有 click
   bodyEl?.addEventListener('change', event => onBodyChange(ctx, event));
   // 双击饰框名字 → 就地改名
@@ -2195,64 +2137,6 @@ function onBodyClick(ctx, event) {
     return;
   }
 
-  // ⑦ 关联笔记：打开 / 解除关联 / 新建 / 关联已有 / 改挂确认
-  const notePreviewClose = event.target.closest('[data-note-preview-close]');
-  if (notePreviewClose) {
-    ctx.notePreviewRel = '';
-    renderNotes(ctx);
-    return;
-  }
-  const notePreviewEdit = event.target.closest('[data-note-preview-edit]');
-  if (notePreviewEdit) {
-    void openLinkedNote(ctx, notePreviewEdit.dataset.notePreviewEdit);
-    return;
-  }
-  const noteOpen = event.target.closest('[data-note-open]');
-  if (noteOpen) {
-    toggleNotePreview(ctx, noteOpen.dataset.noteOpen);
-    return;
-  }
-
-  const noteUnlink = event.target.closest('[data-note-unlink]');
-  if (noteUnlink) {
-    void unlinkNote(ctx, noteUnlink.dataset.noteUnlink);
-    return;
-  }
-
-  const noteCreate = event.target.closest('[data-note-create]');
-  if (noteCreate) {
-    openNotePanel(ctx, 'create');
-    return;
-  }
-
-  // 底部「关联已有」入口（注意别和候选项的 data-note-pick 撞名）
-  if (event.target.closest('[data-note-pick-link]')) {
-    openNotePanel(ctx, 'link');
-    return;
-  }
-
-  const notePick = event.target.closest('[data-note-pick]');
-  if (notePick) {
-    void pickCandidate(ctx, notePick.dataset.notePick);
-    return;
-  }
-
-  if (event.target.closest('[data-note-submit]')) {
-    void createNoteFromDrawer(ctx);
-    return;
-  }
-
-  if (event.target.closest('[data-note-move]')) {
-    const moving = ctx.noteMoving;
-    if (moving) void linkNote(ctx, moving.rel);
-    return;
-  }
-
-  if (event.target.closest('[data-note-cancel]')) {
-    closeNotePanel(ctx);
-    return;
-  }
-
   // ⑦′ 附件格右下角的「＋」→ 交给宿主弹「来源」菜单（和表格里同一套）。
   //     必须排在第 ⑧ 之前：加号在单元格内部，否则会被当成「点了这一格」。
   const addAtt = event.target.closest('[data-add-att]');
@@ -2339,24 +2223,6 @@ async function pickSlot(ctx, slot, key) {
   } catch (error) {
     console.warn('[rowDrawer] 槽位保存失败', error);
     showHint(ctx, `${SLOT_LABELS[slot]}没存上：${error?.message || error}`);
-  }
-}
-
-function onBodyInput(ctx, event) {
-  const target = event.target;
-  if (!target || typeof target.matches !== 'function' || !target.matches('[data-note-filter]')) return;
-  // 只重画候选列表，不重画整个面板 —— 否则输入框节点被替换，光标当场丢
-  ctx.noteFilter = String(target.value ?? '');
-  renderPickList(ctx);
-}
-
-function onBodyKeydown(ctx, event) {
-  const target = event.target;
-  if (!target || typeof target.matches !== 'function') return;
-  // 新建面板：回车 = 创建（和「创建并打开」按钮同一条路径）
-  if (target.matches('[data-note-title]') && event.key === 'Enter') {
-    event.preventDefault();
-    void createNoteFromDrawer(ctx);
   }
 }
 
@@ -2531,12 +2397,11 @@ function teardownMenuKeys(ctx) {
 }
 
 /**
- * 临时浮层（笔记面板 / 「⋯」菜单）的统一收口：同一时刻只留一个 Esc 捕获者。
+ * 临时浮层（「⋯」菜单）的统一收口：同一时刻只留一个 Esc 捕获者。
  * @param {object} ctx 抽屉上下文
  */
 function closeTransient(ctx) {
   if (!ctx) return;
-  if (ctx.notePanel) closeNotePanel(ctx);
   closeMenu(ctx);
 }
 
@@ -2607,648 +2472,6 @@ function updateStructure(ctx) {
     if (head) head.setAttribute('aria-expanded', 'false');
     if (body) body.hidden = true;
   }
-}
-
-// ==========================================
-// 关联笔记（T05b）
-//
-// 关系定义：笔记**永远**以磁盘上的 .md 为唯一真相源，`record_id` 只是 front-matter
-// 里的一行元数据。所以这里只有「挂上 / 解开」两个动作：
-//   ① 不提供「删记录顺带删笔记」；解除关联只改元数据，文件一个字不动。
-//   ② 不把笔记正文渲染进抽屉 —— 抽屉里的「正文」只属于 record.body，
-//      两段正文并排出现的话，用户根本分不清自己在改哪一份。
-//
-// 时序：notesReady 与 recordReady 是两件独立的事（正文走 recordStore，笔记走文件系统，
-// 谁先回来不一定），所以各有各的标志。notesReady=false 期间列表显示「加载中…」、
-// 底部入口是 hidden —— 用户**点不到**任何东西，也就不存在「点了但数据没到」的中间态。
-// ==========================================
-
-/** 笔记时间戳，格式与 notesEditor.nowString 一致（文件名日期前缀靠它）。 */
-function noteTimestamp() {
-  const now = new Date();
-  const pad = value => String(value).padStart(2, '0');
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(
-    now.getHours()
-  )}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
-}
-
-async function loadNotes(ctx, token) {
-  let all = [];
-  try {
-    all = await listNotes();
-  } catch (error) {
-    // notesStore.listNotes 内部已经 catch 过并打了日志，这里只是兜底：
-    // 笔记区读挂了不能连累抽屉其它分区。
-    console.warn('[rowDrawer] 笔记列表读取失败', error);
-    all = [];
-  }
-  if (!alive(token)) return;
-
-  const list = Array.isArray(all) ? all : [];
-  // ★ 多值关联：判据是「这一组 id 里有我」，不是「唯一那个 id 等于我」★
-  // v1.1 这里是 `toId(note.record_id) === ctx.recordId`，多值之后它只能匹配第一条，
-  // 表现就是「挂了 3 篇只显示 1 篇」。统一走 normalizeRecordIds 收口：
-  // 'null' / '' / 0 / NaN / 脏字符串全部被滤掉，不会出现单侧可见的幽灵关联。
-  ctx.notes = list.filter(note => normalizeRecordIds(note?.record_ids).includes(ctx.recordId));
-  // 排序：最近编辑倒序（R16）。listNotes 已经是按 updated_at 倒序的，但那条契约在
-  // notesStore 里没有写死，这里显式排一次，别让「最近改的那篇置顶」依赖上游实现。
-  ctx.notes.sort((a, b) => String(b?.updated_at ?? '').localeCompare(String(a?.updated_at ?? '')));
-  // 数据就位之后才放开标志（顺序反了，用户就有机会在空列表上点「挂一篇已有的」）
-  ctx.notesReady = true;
-  renderNotes(ctx);
-}
-
-function renderNotes(ctx) {
-  const host = section(ctx, 'notes');
-  if (!host) return;
-  const list = host.querySelector('[data-notes]');
-  const foot = host.querySelector('[data-notes-foot]');
-  const count = host.querySelector('[data-notes-count]');
-  if (!list) return;
-
-  if (!ctx.notesReady) {
-    list.innerHTML = '<span class="rd-empty">加载中…</span>';
-    if (foot) foot.hidden = true;
-    return;
-  }
-
-  // 计数常显（包括 0）：「笔记 · 0」本身就是空态的一句陈述，
-  // 藏起来会让「笔记」两个字的右边忽有忽无（R02 要求显示计数）。
-  if (count) count.textContent = `· ${ctx.notes.length}`;
-
-  // 预览的那篇被解除关联 / 笔记没了 → 收起预览，别留一个指向空文章的块
-  if (ctx.notePreviewRel && !ctx.notes.some(note => String(note?.rel_path ?? '') === ctx.notePreviewRel)) {
-    ctx.notePreviewRel = '';
-  }
-  list.innerHTML = (ctx.notes.length ? ctx.notes.map((note, i) => noteRowHtml(note, i)).join('') : emptyNotesHtml())
-    + (ctx.notePreviewRel ? notePreviewHtml(ctx) : '');
-  if (ctx.notePreviewRel) void paintNotePreview(ctx);
-
-  // 面板开着时底部入口收起：面板自带「取消」，看着两组按钮会以为其中一组是多余的
-  if (foot) foot.hidden = Boolean(ctx.notePanel);
-  // 列表为空时「挂一篇已有的」已经在空态那一行里了，底栏再放一次就是同一句话写两遍。
-  // 「新建笔记」保留 —— 那是空态里没有的另一个入口。
-  const linkEntry = foot?.querySelector('[data-note-pick-link]');
-  if (linkEntry) linkEntry.hidden = ctx.notes.length === 0;
-
-  // 笔记是附件族：上面这份列表一增一减，下方「附件」字段里的胶囊必须同步。
-  // 漏这一步，抽屉里就会出现「笔记区 2 条、附件列还挂着 3 个」两套真相。
-  refreshAttachmentFields(ctx);
-}
-
-/** 只重画抽屉里的附件字段格（不整块渲染：那会把正在编辑的格子一起清掉）。 */
-function refreshAttachmentFields(ctx) {
-  if (!ctx?.el || !ctx.notesReady) return;
-  ctx.el.querySelectorAll('.sh-detail-field .sh-detail-cell[data-key]').forEach(cell => {
-    if (cell.classList.contains('ft-cell-editing')) return;
-    if (cell.querySelector('.ft-cell-editing')) return;
-    const field = ctx.visibleFields.find(item => item.key === cell.dataset.key);
-    if (!field || (field.type !== 'attachment' && field.type !== 'note')) return;
-    cell.innerHTML = drawValue(field, ctx.row?.values?.[field.key], {
-      placeholder: field.type === 'note' ? '点击挂笔记' : '点击添加附件',
-      notes: ctx.notes,
-    });
-  });
-}
-
-/**
- * 空态：一行虚线入口，**不写**「还没有关联笔记」。
- * 纯陈述不提供动作的文案，用户读完还得自己找按钮 —— 入口直接就是这一行。
- * @returns {string} HTML
- */
-function emptyNotesHtml() {
-  return '<button type="button" class="rd-note-empty" data-note-pick-link>＋挂一篇笔记</button>';
-}
-
-/**
- * 一篇关联笔记 = 「图标 + 标题 + 更新日期 + 一行摘要」，外加悬停才出现的解除按钮。
- * 不打开也知道是哪篇（R10）。
- *
- * 图标是刻意加的：笔记在抽屉里和附件是同一类东西（一堆可以打开的文件），
- * 只靠「笔记」这个小标题区分，扫一眼列表分不出哪几行是文件、哪几行是笔记。
- *
- * @param {object} note 笔记
- * @param {number} index 在列表里的位置（0 = 最近编辑的那篇）
- * @returns {string} HTML
- */
-function noteRowHtml(note, index) {
-  const rel = String(note?.rel_path ?? '');
-  // 笔记文件已不在磁盘：显式占位，不可点、不给解除按钮。
-  // 数据侧目前靠 Rust 侧下发 missing 标记（notes_list 若补上这个字段即可生效），
-  // 没有标记时这一支不会命中 —— 但**不能**让「读不到文件」变成「静默消失」（R07 末条）。
-  const missing = note?.missing === true || note?.is_missing === true;
-  if (missing) {
-    return `<div class="rd-note-item is-missing">
-      <span class="rd-note-open is-dead" aria-disabled="true">
-        <span class="rd-note-head">
-          <svg class="wr-icon rd-note-icon" aria-hidden="true"><use href="#ic-notebook"/></svg>
-          <span class="rd-row-title">已删除笔记</span>
-          <span class="rd-row-meta">${escapeHtml(rel)}</span>
-        </span>
-      </span>
-    </div>`;
-  }
-
-  const title = String(note?.title ?? '').trim() || '未命名笔记';
-  const meta = noteMetaText(note);
-  // 摘要取正文首个非空段落，Markdown 符号已剥离（extractExcerpt 负责）；
-  // 一行 ellipsis 截断，长文在抽屉里不该变成一堵墙。
-  const excerpt = extractExcerpt(String(note?.content ?? ''), 60);
-  const fresh = index === 0 && isFreshNote(note) ? '<span class="rd-note-fresh">刚改过</span>' : '';
-
-  return `<div class="rd-note-item">
-      <button type="button" class="rd-row-item rd-note-open" data-note-open="${escapeHtml(
-        rel
-      )}" title="${escapeHtml(title)}">
-        <span class="rd-note-head">
-          <svg class="wr-icon rd-note-icon" aria-hidden="true"><use href="#ic-notebook"/></svg>
-          <span class="rd-row-title">${escapeHtml(title)}</span>
-          ${fresh}
-          <span class="rd-row-meta">${escapeHtml(meta)}</span>
-        </span>
-        ${excerpt ? `<span class="rd-note-excerpt">${escapeHtml(excerpt)}</span>` : ''}
-      </button>
-      <button type="button" class="rd-note-unlink" data-note-unlink="${escapeHtml(
-        rel
-      )}" title="解除关联（只解挂，笔记文件保留）" aria-label="解除关联">×</button>
-    </div>`;
-}
-
-/**
- * 笔记项的日期：**只显示日期**（`YYYY-MM-DD`）。列表中精确到分秒在窄栏里是噪音（§8.3）。
- * 取 updated_at（R10 要「更新日期」），没有才退回 created_at。
- *
- * @param {object} note 笔记
- * @returns {string} 日期文本
- */
-function noteMetaText(note) {
-  const updated = String(note?.updated_at ?? '').trim();
-  const created = String(note?.created_at ?? '').trim();
-  const source = updated || created;
-  return source.length >= 10 ? source.slice(0, 10) : source;
-}
-
-/**
- * 「刚改过」只标最近 24 小时编辑过的那一篇：永远挂一个徽标等于没有徽标。
- * @param {object} note 笔记
- * @returns {boolean} 是否算「刚改过」
- */
-function isFreshNote(note) {
-  const then = parseStamp(String(note?.updated_at ?? ''));
-  if (!then) return false;
-  return Date.now() - then.getTime() < 24 * 60 * 60 * 1000;
-}
-
-// ---- 就地阅读预览（不离开抽屉） ----
-
-/**
- * 点笔记先展开一块只读预览，而不是关掉抽屉跳到笔记页。
- * 抽屉是「看记录」的地方，读完这段往往还要接着看别的字段；
- * 真正的编辑仍然去笔记页（预览头部给入口）。
- */
-function notePreviewHtml(ctx) {
-  const rel = String(ctx.notePreviewRel || '');
-  const note = ctx.notes.find(item => String(item?.rel_path ?? '') === rel);
-  if (!note) return '';
-  const title = String(note.title ?? '').trim() || '未命名笔记';
-  return `<div class="rd-note-preview" data-note-preview>
-      <div class="rd-note-preview-head">
-        <span class="rd-note-preview-title">${escapeHtml(title)}</span>
-        <span class="rd-note-preview-meta">${escapeHtml(noteMetaText(note))}</span>
-        <span class="rd-note-preview-gap"></span>
-        <button type="button" class="rd-link-btn" data-note-preview-edit="${escapeHtml(rel)}">去笔记页编辑</button>
-        <button type="button" class="rd-note-preview-close" data-note-preview-close title="收起预览" aria-label="收起预览">×</button>
-      </div>
-      <div class="rd-note-preview-body markdown-body" data-note-preview-body></div>
-    </div>`;
-}
-
-/** 把笔记正文渲染进预览块：先纯文本顶上，markdown 回来再换（和抽屉正文同一套降级）。 */
-async function paintNotePreview(ctx) {
-  const rel = String(ctx.notePreviewRel || '');
-  const host = section(ctx, 'notes')?.querySelector('[data-note-preview]');
-  if (!rel || !host) return;
-  const note = ctx.notes.find(item => String(item?.rel_path ?? '') === rel);
-  if (!note) return;
-  const body = host.querySelector('[data-note-preview-body]');
-  if (!body) return;
-  const token = (ctx.notePreviewToken = (ctx.notePreviewToken || 0) + 1);
-  const source = String(note.content ?? '');
-  body.innerHTML = plainTextHtml(source);
-  try {
-    const html = await renderMarkdown(source);
-    // 回来时用户可能已经收起预览 / 换了一篇 / 抽屉关了：过期的渲染一律丢掉
-    if (token !== ctx.notePreviewToken || ctx.notePreviewRel !== rel || !body.isConnected) return;
-    body.innerHTML = html;
-  } catch (error) {
-    console.warn('[rowDrawer] 笔记预览渲染失败，降级为纯文本', error);
-  }
-}
-
-function toggleNotePreview(ctx, relPath) {
-  const rel = String(relPath ?? '');
-  if (!rel) return;
-  ctx.notePreviewRel = ctx.notePreviewRel === rel ? '' : rel;
-  renderNotes(ctx);
-}
-
-// ---- 打开 / 解除关联 ----
-
-async function openLinkedNote(ctx, relPath) {
-  if (!ctx.notesReady) return;
-  const rel = String(relPath ?? '');
-  if (!rel) return;
-
-  // 正文草稿必须先落库：closeRowDrawer 会同步销毁抽屉 DOM，之后再读编辑框只剩空串
-  await flushDrawerBody();
-  closeRowDrawer();
-
-  // 先切页再开笔记：笔记页是 display:none 的子视图，视图没显示就 openNote 只是白读一遍。
-  // 路由 id 是 'nav-notes'（main.js 的路由表里就叫这个；'nav-note' 会让 show() 静默 return）。
-  try {
-    await window.__wrRouteTo?.('nav-notes');
-  } catch (error) {
-    console.warn('[rowDrawer] 切换到笔记页失败', error);
-  }
-
-  // 动态 import 是硬性要求：本模块被全应用复用，顶层静态引 notesEditor 会把
-  // notesEditor 的整条依赖链拉到抽屉的模块求值路径上，一旦哪天后者的依赖回头引到
-  // 这里，就是文件头禁令里那种 ESM 循环（openDrawer 落进 TDZ，抽屉偶发打不开）。
-  try {
-    const { openNote } = await import('./notesEditor.js');
-    // 带上来源：笔记页顶栏出现「← 记录标题」，写完一键回本抽屉（R09）。
-    await openNote(rel, { fromRecordId: ctx.recordId });
-  } catch (error) {
-    // 抽屉已经关了，没有提示条可用；留日志（GUI 应用没有控制台，这是唯一的现场）
-    const message = error?.message || String(error);
-    console.error('[rowDrawer] 打开笔记失败', error);
-    logToFile('error', `[rowDrawer] 打开关联笔记失败 rel=${rel}: ${message}`);
-  }
-}
-
-async function unlinkNote(ctx, relPath) {
-  if (!ctx.notesReady) return;
-  const rel = String(relPath ?? '');
-  if (!rel) return;
-  if (ctx.recordId === null) return;
-
-  const note = ctx.notes.find(item => String(item?.rel_path ?? '') === rel) || null;
-  const title = String(note?.title ?? '').trim() || '这篇笔记';
-
-  try {
-    // ★ 只摘「当前这条记录」这一个 id ★
-    // 不能用 setNoteRecord / setNoteRecords([])：前者清空关联（笔记可能还挂着别的记录），
-    // 后者整组替换。removeNoteRecord 在 Rust 侧只删这一个 id，其余原样保留，
-    // 而且只改 front-matter，**永远不删笔记文件**。
-    await removeNoteRecord(rel, ctx.recordId);
-  } catch (error) {
-    const message = error?.message || String(error);
-    console.error('[rowDrawer] 解除关联失败', error);
-    logToFile('error', `[rowDrawer] 解除笔记关联失败 rel=${rel} record=${ctx.recordId}: ${message}`);
-    showHint(ctx, `解除关联失败：${message}`);
-    return;
-  }
-
-  ctx.notes = ctx.notes.filter(item => String(item?.rel_path ?? '') !== rel);
-  renderNotes(ctx);
-  showHint(ctx, `已解除关联：${title}（笔记仍在笔记页）`);
-  scheduleHintClear(ctx);
-}
-
-/** 成功类提示不常驻：3.5 秒后收掉，免得抽屉开着时一直挂一行「已解除关联」。 */
-function scheduleHintClear(ctx) {
-  if (ctx.hintTimer) clearTimeout(ctx.hintTimer);
-  ctx.hintTimer = setTimeout(() => {
-    ctx.hintTimer = null;
-    if (ctx.el?.isConnected) showHint(ctx, '');
-  }, 3500);
-}
-
-// ---- 面板：新建 / 关联已有（不新开弹层，就地在笔记区里展开） ----
-
-function openNotePanel(ctx, mode) {
-  // 数据没到就别开面板：开出来也是空列表，还不如让按钮先别出现
-  if (!ctx.notesReady || ctx.recordId === null) return;
-  const panel = section(ctx, 'notes')?.querySelector('[data-notes-panel]');
-  if (!panel) return;
-
-  // 同一时刻只允许一个 Esc 捕获者：面板开之前把「⋯」菜单收掉（§3.5 决策 1）
-  closeTransient(ctx);
-
-  ctx.notePanel = mode;
-  ctx.noteMoving = null;
-  ctx.noteCandidates = null;
-  ctx.noteFilter = '';
-  panel.hidden = false;
-
-  if (mode === 'create') {
-    panel.innerHTML = createFormHtml();
-    panel.querySelector('[data-note-title]')?.focus();
-  } else {
-    panel.innerHTML = pickerHtml();
-    void fillNoteCandidates(ctx);
-  }
-
-  bindNotePanelKeys(ctx);
-  renderNotes(ctx);
-}
-
-function closeNotePanel(ctx) {
-  const panel = section(ctx, 'notes')?.querySelector('[data-notes-panel]');
-  if (panel) {
-    panel.hidden = true;
-    panel.innerHTML = '';
-  }
-  ctx.notePanel = '';
-  ctx.noteCandidates = null;
-  ctx.noteMoving = null;
-  ctx.noteFilter = '';
-  ctx.noteCreating = false;
-  teardownNotePanelKeys(ctx);
-  renderNotes(ctx);
-}
-
-function createFormHtml() {
-  return `<div class="rd-note-form">
-      <input type="text" class="rd-note-input" data-note-title placeholder="笔记标题" autocomplete="off">
-      <div class="rd-note-tip" data-note-tip hidden></div>
-      <div class="rd-note-actions">
-        <button type="button" class="rd-link-btn is-primary" data-note-submit>创建并打开</button>
-        <button type="button" class="rd-link-btn" data-note-cancel>取消</button>
-      </div>
-    </div>`;
-}
-
-function pickerHtml() {
-  return `<div class="rd-note-picker">
-      <input type="text" class="rd-note-input" data-note-filter placeholder="搜索标题 / 分类" autocomplete="off">
-      <div class="rd-note-pick-list" data-note-pick-list><span class="rd-empty">加载中…</span></div>
-      <div class="rd-note-confirm" data-note-confirm hidden></div>
-      <div class="rd-note-tip" data-note-tip hidden></div>
-      <div class="rd-note-actions">
-        <button type="button" class="rd-link-btn" data-note-cancel>取消</button>
-      </div>
-    </div>`;
-}
-
-async function fillNoteCandidates(ctx) {
-  const token = state.token;
-  let all = [];
-  try {
-    all = await listNotes();
-  } catch (error) {
-    console.warn('[rowDrawer] 读取全部笔记失败', error);
-    all = [];
-  }
-  // 面板可能在扫描期间被关掉 / 抽屉被换掉：两种情况都不该再往 DOM 里写
-  if (!alive(token) || ctx.notePanel !== 'link') return;
-
-  const linked = new Set(ctx.notes.map(item => String(item?.rel_path ?? '')));
-  const list = Array.isArray(all) ? all : [];
-  ctx.noteCandidates = list.filter(note => !linked.has(String(note?.rel_path ?? '')));
-  renderPickList(ctx);
-}
-
-function renderPickList(ctx) {
-  const panel = section(ctx, 'notes')?.querySelector('[data-notes-panel]');
-  const host = panel?.querySelector('[data-note-pick-list]');
-  if (!host) return;
-
-  if (!ctx.noteCandidates) {
-    host.innerHTML = '<span class="rd-empty">加载中…</span>';
-    return;
-  }
-
-  const keyword = String(ctx.noteFilter ?? '').trim().toLowerCase();
-  const matched = keyword
-    ? ctx.noteCandidates.filter(note => noteSearchText(note).includes(keyword))
-    : ctx.noteCandidates;
-
-  if (!matched.length) {
-    host.innerHTML = `<span class="rd-empty">${
-      ctx.noteCandidates.length ? '没有匹配的笔记' : '没有可关联的笔记了'
-    }</span>`;
-    return;
-  }
-
-  host.innerHTML = matched.map(note => pickRowHtml(note)).join('');
-}
-
-function noteSearchText(note) {
-  return [note?.title, note?.tag, note?.sub_tag, noteMetaText(note)].filter(Boolean).join(' ').toLowerCase();
-}
-
-function pickRowHtml(note) {
-  const rel = String(note?.rel_path ?? '');
-  const title = String(note?.title ?? '').trim() || '未命名笔记';
-  // 多值之后不再有「被抢走」这回事：这篇笔记可以同时挂在多条记录上，
-  // 所以这里改成报告它已经挂了几条（信息量与「已关联其他记录」等价，但没有误导）。
-  const linkedCount = normalizeRecordIds(note?.record_ids).length;
-  const parts = [noteMetaText(note)];
-  if (linkedCount) parts.push(`已挂 ${linkedCount} 条`);
-  const meta = parts.filter(Boolean).join(' · ');
-
-  return `<button type="button" class="rd-row-item rd-note-pick-row" data-note-pick="${escapeHtml(
-    rel
-  )}" title="${escapeHtml(title)}">
-      <span class="rd-row-title">${escapeHtml(title)}</span>
-      ${meta ? `<span class="rd-row-meta">${escapeHtml(meta)}</span>` : ''}
-    </button>`;
-}
-
-async function pickCandidate(ctx, relPath) {
-  if (ctx.notePanel !== 'link' || !ctx.noteCandidates) return;
-  const rel = String(relPath ?? '');
-  if (!rel) return;
-
-  const note = ctx.noteCandidates.find(item => String(item?.rel_path ?? '') === rel);
-  if (!note) return;
-
-  // 已经挂在别的记录上：照样能挂（多对多不会抢走任何关联），但要先说清楚，
-  // 免得用户以为「挂过来 = 从那边摘掉」。
-  const others = normalizeRecordIds(note?.record_ids).filter(id => id !== ctx.recordId);
-  if (others.length) {
-    await showMoveConfirm(ctx, note, others[0]);
-    return;
-  }
-  await linkNote(ctx, rel);
-}
-
-/**
- * 「再挂一条」确认：说清「两边都保留」，然后再让用户点。
- * @param {object} ctx 抽屉上下文
- * @param {object} note 候选笔记
- * @param {number} ownerId 它已经挂着的一条记录的 id
- */
-async function showMoveConfirm(ctx, note, ownerId) {
-  const token = state.token;
-  const title = String(note?.title ?? '').trim() || '这篇笔记';
-
-  let ownerTitle = `#${ownerId}`;
-  try {
-    const owner = await getRecord(ownerId);
-    if (owner) ownerTitle = String(owner.title ?? '').trim() || ownerTitle;
-  } catch (error) {
-    console.warn('[rowDrawer] 读取原关联记录失败', error);
-  }
-  if (!alive(token) || ctx.notePanel !== 'link') return;
-
-  const panel = section(ctx, 'notes')?.querySelector('[data-notes-panel]');
-  const box = panel?.querySelector('[data-note-confirm]');
-  if (!box) return;
-
-  ctx.noteMoving = { rel: String(note?.rel_path ?? ''), title };
-  box.innerHTML = `<div class="rd-note-confirm-text">「${escapeHtml(title)}」已经挂在「${escapeHtml(
-    ownerTitle
-  )}」上，再挂到当前记录？（两边都会保留，那边不会少东西）</div>
-    <div class="rd-note-actions">
-      <button type="button" class="rd-link-btn is-primary" data-note-move>挂到当前记录</button>
-      <button type="button" class="rd-link-btn" data-note-cancel>取消</button>
-    </div>`;
-  box.hidden = false;
-  box.querySelector('[data-note-move]')?.focus();
-}
-
-async function linkNote(ctx, relPath) {
-  const rel = String(relPath ?? '');
-  if (!rel || ctx.recordId === null) return;
-
-  try {
-    // 追加一条关联（幂等）：不用 setNoteRecord —— 它会把已有其它关联一起清掉
-    await addNoteRecord(rel, ctx.recordId);
-  } catch (error) {
-    const message = error?.message || String(error);
-    console.error('[rowDrawer] 关联笔记失败', error);
-    logToFile('error', `[rowDrawer] 关联笔记失败 rel=${rel} record=${ctx.recordId}: ${message}`);
-    setPanelTip(ctx, `关联失败：${message}`);
-    return;
-  }
-
-  closeNotePanel(ctx);
-  // 重新扫一遍磁盘：front-matter 的最终值（尤其 rel_path）只有文件说了算，
-  // 自己拼一个对象塞进列表，一旦 Rust 侧算出的路径不同就成了假数据。
-  await loadNotes(ctx, state.token);
-  showHint(ctx, '已关联笔记');
-  scheduleHintClear(ctx);
-}
-
-async function createNoteFromDrawer(ctx) {
-  if (ctx.notePanel !== 'create') return;
-  const panel = section(ctx, 'notes')?.querySelector('[data-notes-panel]');
-  const input = panel?.querySelector('[data-note-title]');
-  const title = String(input?.value ?? '').trim();
-  if (!title) {
-    setPanelTip(ctx, '先写个标题');
-    input?.focus();
-    return;
-  }
-  // 连点两下不能建出两篇：按钮 disabled 之外再加一道闸
-  if (ctx.noteCreating) return;
-  ctx.noteCreating = true;
-  const submit = panel?.querySelector('[data-note-submit]');
-  if (submit) submit.disabled = true;
-
-  // 记录可能还没到（applyRecord 失败时 ctx.record 为 null）：等一次已发出的 promise，
-  // 不为它再查一次库。标签只是默认值，拿不到就落到「未分类」。
-  let record = ctx.record;
-  if (!record && ctx.recordPromise) {
-    record = await ctx.recordPromise.catch(() => null);
-  }
-
-  const stamp = noteTimestamp();
-  let saved = null;
-  try {
-    saved = await writeNote({
-      id: null,
-      title,
-      content: '',
-      note_type: 'idea',
-      status: 'usable',
-      tag: String(record?.tag ?? '').trim() || '未分类',
-      sub_tag: String(record?.sub_tag ?? '').trim(),
-      // ★ 新笔记也要走多值口径 ★
-      // 只传 record_id 会退化成「兼容单值」路径（toNoteDoc 里 record_ids 缺席时才用它），
-      // 一旦将来这条新笔记被再挂一条，第一次保存就会把旧的单值行写成 record_ids: [...]
-      // —— 现在直接给数组，文件里从一开始就是新格式。
-      record_ids: ctx.recordId === null ? [] : [ctx.recordId],
-      // 空 created_at 会让文件名丢掉日期前缀（Rust 侧不做兜底），这里必须给准时间
-      created_at: stamp,
-      updated_at: stamp,
-      rel_path: '',
-      abs_path: '',
-    });
-  } catch (error) {
-    const message = error?.message || String(error);
-    console.error('[rowDrawer] 新建笔记失败', error);
-    logToFile('error', `[rowDrawer] 新建关联笔记失败 record=${ctx.recordId}: ${message}`);
-    setPanelTip(ctx, `创建失败：${message}`);
-    if (submit) submit.disabled = false;
-    ctx.noteCreating = false;
-    return;
-  }
-
-  if (!saved) {
-    setPanelTip(ctx, '创建失败：数据目录不可用');
-    if (submit) submit.disabled = false;
-    ctx.noteCreating = false;
-    return;
-  }
-
-  // 写盘期间用户按 Esc 把面板收了：文章已经落盘，这时既不能装作没发生，
-  // 也不该把他硬拽到笔记页 —— 留在这里把新笔记刷进列表，让他自己决定下一步。
-  if (ctx.notePanel !== 'create') {
-    await loadNotes(ctx, state.token);
-    showHint(ctx, `已创建笔记：${title}`);
-    scheduleHintClear(ctx);
-    ctx.noteCreating = false;
-    return;
-  }
-
-  // 建完直接把用户送进这篇笔记（新建的笔记是空的，停在抽屉里看不出「建成功了」）
-  await openLinkedNote(ctx, saved.rel_path);
-}
-
-function setPanelTip(ctx, text) {
-  const panel = section(ctx, 'notes')?.querySelector('[data-notes-panel]');
-  const tip = panel?.querySelector('[data-note-tip]');
-  if (!tip) return;
-  tip.textContent = String(text ?? '');
-  tip.hidden = !tip.textContent;
-}
-
-// ---- 面板键盘：Esc 先关面板，别让抽屉抢走 ----
-
-function bindNotePanelKeys(ctx) {
-  teardownNotePanelKeys(ctx);
-  const onKeyDown = event => {
-    if (event.key !== 'Escape' || !ctx.notePanel) return;
-    // 抽屉的 Esc 挂在 document 捕获阶段，只有 window 捕获能抢在它前面。
-    // 面板开着时 Esc 的语义是「退一层」，不是「连抽屉一起关掉」。
-    event.preventDefault();
-    event.stopPropagation();
-    closeNotePanel(ctx);
-  };
-  window.addEventListener('keydown', onKeyDown, true);
-  ctx.noteKeyCapture = onKeyDown;
-}
-
-function teardownNotePanelKeys(ctx) {
-  if (!ctx?.noteKeyCapture) return;
-  window.removeEventListener('keydown', ctx.noteKeyCapture, true);
-  ctx.noteKeyCapture = null;
-}
-
-/** 抽屉关闭时收尾：面板还开着的话监听器和定时器都得摘掉，不能留在 window 上。 */
-function teardownNotePanel(ctx) {
-  teardownNotePanelKeys(ctx);
-  if (ctx.hintTimer) {
-    clearTimeout(ctx.hintTimer);
-    ctx.hintTimer = null;
-  }
-  ctx.notePanel = '';
-  ctx.noteCandidates = null;
-  ctx.noteMoving = null;
-  ctx.noteCreating = false;
 }
 
 // ---- 标题就地编辑 ----

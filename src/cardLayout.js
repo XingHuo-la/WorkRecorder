@@ -347,7 +347,6 @@ export function renderCardHtml(opts = {}) {
   const list = asList(fields);
   const byKey = new Map(list.map(field => [field.key, field]));
   const values = row?.values && typeof row.values === 'object' ? row.values : {};
-  const notes = opts.notes || null;
   const relationTitles = opts.relationTitles || null;
   const nameKey = String(opts.nameKey ?? '').trim();
   const hideName = nameKey && !layout?.hideHeaderTitle;
@@ -391,11 +390,10 @@ export function renderCardHtml(opts = {}) {
       const attrs = preview
         ? ''
         : ` data-key="${escapeHtml(field.key)}" data-row="${escapeHtml(row?.id ?? '')}" tabindex="-1"`;
-      const placeholder = field.type === 'attachment' ? '点击添加附件' : field.type === 'note' ? '点击挂笔记' : field.type === 'relation' ? '点击关联' : '点击填写';
+      const placeholder = field.type === 'attachment' ? '点击添加附件' : field.type === 'relation' ? '点击关联' : '点击填写';
       const cell = renderCell(field, value, {
         solidPill: true,
         placeholder,
-        notes,
         relationTitles,
       });
       return `<div class="rd-fld${empty ? ' is-empty' : ''}" data-fld="${escapeHtml(field.key)}"

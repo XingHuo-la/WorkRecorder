@@ -142,7 +142,7 @@ export function buildCell(field, row, ctx = {}) {
   // 重画 innerHTML 不会把属性冲掉，所以就地编辑提交后前缀还在。
   const treeIndent = Number(ctx.tree?.indent) || 0;
   if (treeIndent) styles.push(`--tree-indent:${treeIndent}px`);
-  const classes = ['sh-cell', wrap ? 'is-wrap' : '', clamp ? 'is-clamped' : '', fmt.h ? `is-h-${fmt.h}` : '', fmt.v ? `is-v-${fmt.v}` : '', isHexColor(fmt.bg) ? 'has-bg' : '', field.type === 'note' ? 'is-notefield' : '']
+  const classes = ['sh-cell', wrap ? 'is-wrap' : '', clamp ? 'is-clamped' : '', fmt.h ? `is-h-${fmt.h}` : '', fmt.v ? `is-v-${fmt.v}` : '', isHexColor(fmt.bg) ? 'has-bg' : '']
     .filter(Boolean)
     .join(' ');
   const style = styles.length ? ` style="${styles.join(';')}"` : '';
@@ -181,8 +181,6 @@ export function buildRow(row, fields, index, rowCtx = {}) {
           colIndex,
           rowIndex: index - 1,
           rowHeight,
-          // 附件列里要画的笔记胶囊（record_id → 笔记），由页面按行传进来
-          notes: rowCtx.notes,
           // 关联列要画的「对方标题」（id → {title, deleted}），同样由页面整表查好传进来
           relationTitles: rowCtx.relationTitles,
           // 层级只装饰第一列
@@ -227,21 +225,19 @@ export function autoFitWidth(field, rows, options = []) {
 
   rows.slice(0, 200).forEach(row => {
     const value = row.values?.[field.key];
-    // 笔记列没有 values 值，但列宽也要按胶囊估一份
-    if (field.type !== 'note' && (value == null || value === '')) return;
+    if (value == null || value === '') return;
     let text = '';
     if (field.type === 'select') text = String(labelOf(value));
     else if (field.type === 'multi_select') {
       text = (Array.isArray(value) ? value : String(value).split(',')).map(labelOf).join('、');
     } else if (field.type === 'checkbox') text = value ? '已勾选' : '';
     else if (field.type === 'attachment') text = Array.isArray(value) && value.length ? '图片'.repeat(Math.min(value.length, 3)) : '';
-    else if (field.type === 'note') text = '笔记笔记';
     else if (field.type === 'date') {
       // 与网格同一个短形态函数：11-18 / 11-18 10时 / 11-18 16:30 / 11-18 16:30:22
       text = shortDateText(value);
     } else text = String(value);
 
-    const width = measure(text) + (field.type === 'attachment' ? 130 : field.type === 'note' ? 60 : 26);
+    const width = measure(text) + (field.type === 'attachment' ? 130 : 26);
     if (width > widest) widest = width;
   });
 

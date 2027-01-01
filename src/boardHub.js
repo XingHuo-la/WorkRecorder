@@ -565,7 +565,7 @@ async function openConfigModal() {
       groupCandidates
         .map(field => `<option value="${escapeHtml(field.key)}"${field.key === source.groupField ? ' selected' : ''}>${escapeHtml(field.label || field.key)}</option>`)
         .join('');
-    const chipFields = fields.filter(field => field.key !== source.titleField && field.key !== source.groupField && field.type !== 'attachment' && field.type !== 'note');
+    const chipFields = fields.filter(field => field.key !== source.titleField && field.key !== source.groupField && field.type !== 'attachment');
     const picked = new Set(source.cardFields || []);
     const chips = chipFields.length
       ? chipFields

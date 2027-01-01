@@ -1,9 +1,9 @@
 // ==========================================
-// 笔记编辑器（v1.2 重排：打开即写 / 关联记录 chips / 三态视图）
+// 笔记编辑器（v1.2 重排：打开即写 / 三态视图）
 //
 // 形态：默认单栏源码，可切预览或双栏（settings.note_pane 记忆）。
-// 顶栏 = 返回记录（从抽屉进来时）+ 标题 + 保存状态 + 视图切换 + ⋯ 菜单。
-// 第二行 = 关联记录 chips（多对多）+ 分类折叠入口。
+// 顶栏 = 标题 + 保存状态 + 视图切换 + ⋯ 菜单。
+// 第二行 = 分类折叠入口。笔记是独立文档，不再挂到表格记录。
 // 依赖渲染能力由 markdown.js 提供，全部本地 vendored。
 // ==========================================
 
@@ -14,11 +14,8 @@ import {
   readNote,
   writeNote,
   deleteNote,
-  normalizeRecordIds,
-  addNoteRecord,
-  removeNoteRecord
+  normalizeRecordIds
 } from './notesStore.js';
-import { getRecords, searchRecords } from './recordStore.js';
 import { undoStack } from './undoCore.js';
 import {
   getPreferredEditor,
@@ -65,10 +62,6 @@ const state = {
   pane: 'source',
   /** 来源记录（从抽屉点笔记进来时记录，供「← 返回记录」）。null = 独立进入 */
   origin: null,
-  /** 关联记录 chips 的标题缓存（id → {title, found}） */
-  linkTitles: new Map(),
-  /** 「挂到记录」选择器的开关态 */
-  pickerOpen: false,
   /** ⋯ 菜单开关态 */
   menuOpen: false,
   /** meta（分类）编辑行展开态 */
@@ -103,7 +96,6 @@ function cacheElements() {
     backBtn: document.getElementById('note-back-btn'),
     moreBtn: document.getElementById('note-more-btn'),
     menu: document.querySelector('#subview-notes [data-note-menu]'),
-    linkRow: document.querySelector('#subview-notes [data-link-row]'),
     metaToggle: document.querySelector('#subview-notes [data-meta-toggle]'),
     metaEdit: document.querySelector('#subview-notes [data-meta-edit]'),
     wordcount: document.getElementById('nt-wordcount'),
@@ -190,14 +182,10 @@ export function renderNotesPane() {
   const activeRel = state.doc?.rel_path || '';
   els.list.innerHTML = items.map(note => {
     const isActive = note.rel_path === activeRel;
-    // 列表项两行：标题 + 一行 meta（`2 条记录 · 10-12`）。
+    // 列表项两行：标题 + 更新日期（笔记是独立文档，不再显示挂了几条记录）。
     // 70 字摘要在 210px 列宽下只是噪音（design-v1.2 §3.6 / PRD R12）。
-    const linkCount = normalizeRecordIds(note.record_ids).length;
     const updated = (note.updated_at || note.created_at || '').substring(5, 10);
-    const bits = [];
-    if (linkCount) bits.push(`${linkCount} 条记录`);
-    if (updated) bits.push(updated);
-    const meta = bits.join(' · ');
+    const meta = updated || '';
 
     return `
       <button type="button" class="note-list-item${isActive ? ' is-active' : ''}" data-rel="${escapeHtml(note.rel_path)}">
@@ -292,128 +280,6 @@ function refreshMetaControls() {
 
   const subs = appData.sub_tags?.[note.tag] || [];
   fillSelect(els.subTagSelect, subs, note.sub_tag, '(无子项目)');
-}
-
-// ==========================================
-// 关联记录 chips（多对多 · R03）
-// ==========================================
-
-/**
- * 刷新第二行：关联记录 chips + 分类折叠入口。
- *
- * 标题解析用 getRecords 一次批量拿；查不到的 id 渲染成灰色占位
- * 「已删除记录（原 #37）」——留痕口径（§9.3 / R06），不静默消失、
- * 也不自动从 front-matter 里清掉。
- */
-async function refreshLinkRow() {
-  if (!els.linkRow) return;
-  const ids = normalizeRecordIds(state.doc?.record_ids);
-  state.linkTitles = new Map();
-
-  if (ids.length) {
-    const records = await getRecords(ids).catch(() => []);
-    const found = new Map((records || []).map(r => [Number(r.id), r]));
-    for (const id of ids) {
-      const rec = found.get(Number(id));
-      state.linkTitles.set(Number(id), rec ? { title: rec.title || `#${id}`, found: true } : { title: `已删除记录（原 #${id}）`, found: false });
-    }
-  }
-
-  renderLinkRow();
-}
-
-function renderLinkRow() {
-  if (!els.linkRow) return;
-  const ids = normalizeRecordIds(state.doc?.record_ids);
-  const chips = ids.map(id => {
-    const info = state.linkTitles.get(Number(id)) || { title: `#${id}`, found: true };
-    if (!info.found) {
-      return `<span class="nt-link-chip is-dead" data-dead-id="${id}" aria-disabled="true" title="这条记录已删除，关联保留在文件里">${escapeHtml(info.title)}</span>`;
-    }
-    return `<button type="button" class="nt-link-chip" data-record-id="${id}" title="打开这条记录">
-      <span class="nt-link-chip-text">${escapeHtml(info.title)}</span>
-      <span class="nt-link-chip-x" data-unlink-id="${id}" role="button" aria-label="解除关联" title="解除关联">×</span>
-    </button>`;
-  });
-
-  const picker = state.pickerOpen ? renderPickerHtml() : '';
-  const addBtn = `<button type="button" class="nt-link-add" data-link-add>＋挂到记录…</button>`;
-  els.linkRow.innerHTML = chips.join('') + addBtn + picker;
-}
-
-function renderPickerHtml() {
-  return `
-    <div class="nt-picker" data-note-picker>
-      <input type="text" class="nt-picker-input" data-picker-input placeholder="搜记录标题或 #id" />
-      <div class="nt-picker-list" data-picker-list><div class="nt-picker-hint">输入关键词，回车挂上第一条</div></div>
-    </div>`;
-}
-
-function closePicker() {
-  if (!state.pickerOpen) return;
-  state.pickerOpen = false;
-  renderLinkRow();
-}
-
-/** 在选择器里搜记录（标题 LIKE / id 等值），排除已挂的。 */
-async function renderPickerResults(keyword) {
-  const list = els.linkRow?.querySelector('[data-picker-list]');
-  if (!list) return;
-  const kw = String(keyword ?? '').trim();
-  if (!kw) {
-    list.innerHTML = '<div class="nt-picker-hint">输入关键词，回车挂上第一条</div>';
-    return;
-  }
-  const exclude = normalizeRecordIds(state.doc?.record_ids);
-  const rows = await searchRecords(kw, { limit: 8, excludeIds: exclude }).catch(() => []);
-  if (!rows?.length) {
-    list.innerHTML = '<div class="nt-picker-hint">没有匹配的记录</div>';
-    return;
-  }
-  list.innerHTML = rows.map(r =>
-    `<button type="button" class="nt-picker-item" data-pick-id="${Number(r.id)}">
-      <span class="nt-picker-title">${escapeHtml(r.title || `#${r.id}`)}</span>
-      <span class="nt-picker-kind">#${Number(r.id)}</span>
-    </button>`
-  ).join('');
-}
-
-/** 挂上一条记录：addNoteRecord 是文件级真相的并集操作，幂等。 */
-async function attachRecord(recordId) {
-  const rel = state.doc?.rel_path;
-  if (!rel) {
-    setStatus('笔记尚未落盘，先写点内容', 'warn');
-    return;
-  }
-  try {
-    const saved = await addNoteRecord(rel, Number(recordId));
-    state.doc = { ...state.doc, record_ids: normalizeRecordIds(saved?.record_ids) };
-    closePicker();
-    await refreshLinkRow();
-    await refreshNotesCache({ keepSelection: true });
-    setStatus('已挂到记录');
-  } catch (error) {
-    console.error('挂接记录失败:', error);
-    logToFile('error', `笔记挂接记录失败 rel=${rel} record=${recordId}: ${error?.message || error}`);
-    setStatus(`挂接失败：${error?.message || error}`, 'error');
-  }
-}
-
-/** 解除一条关联：只少这一个 id，其余关联原样保留（R02/R03）。 */
-async function detachRecord(recordId) {
-  const rel = state.doc?.rel_path;
-  if (!rel) return;
-  try {
-    const saved = await removeNoteRecord(rel, Number(recordId));
-    state.doc = { ...state.doc, record_ids: normalizeRecordIds(saved?.record_ids) };
-    await refreshLinkRow();
-    await refreshNotesCache({ keepSelection: true });
-    setStatus('已解除关联');
-  } catch (error) {
-    console.error('解除关联失败:', error);
-    logToFile('error', `笔记解除关联失败 rel=${rel} record=${recordId}: ${error?.message || error}`);
-    setStatus(`解除失败：${error?.message || error}`, 'error');
-  }
 }
 
 // ==========================================
@@ -531,7 +397,6 @@ function toggleMenu() {
   state.menuOpen = !state.menuOpen;
   if (els.menu) els.menu.hidden = !state.menuOpen;
   if (els.moreBtn) els.moreBtn.setAttribute('aria-expanded', String(state.menuOpen));
-  if (state.menuOpen) closePicker();
 }
 
 // ==========================================
@@ -552,7 +417,6 @@ function loadIntoEditor(doc) {
   state.doc = doc;
   state.draft = doc?.content ?? '';
   state.dirty = false;
-  closePicker();
   closeMenu();
 
   if (!doc) {
@@ -566,7 +430,6 @@ function loadIntoEditor(doc) {
   if (els.source) els.source.value = doc.content || '';
   refreshMetaControls();
   updateMetaToggle();
-  void refreshLinkRow();
   refreshPreview();
   updateDocFoot();
   setStatus('');
@@ -667,7 +530,6 @@ function registerNoteMetaUndo(entry) {
         state.draft = saved.content;
         state.dirty = false;
         if (els.titleInput && saved.title !== els.titleInput.value) els.titleInput.value = saved.title;
-        void refreshLinkRow();
         updateDocFoot();
       }
       await refreshNotesCache({ keepSelection: true });
@@ -811,7 +673,6 @@ export async function saveCurrentNote(options = {}) {
       }
 
       setStatus(changedDuringSave ? '有新的改动未保存' : `已保存 ${saved.updated_at.substring(11, 16)}`);
-      void refreshLinkRow();
       updateDocFoot();
 
       // 只在分类真的变了时才登记：正文输入交给 textarea 原生撤销（见上方注释）
@@ -1136,58 +997,10 @@ function bindEvents() {
   // 返回记录（R09）
   els.backBtn?.addEventListener('click', goBackToRecord);
 
-  // 关联记录行：chips / 解除 / ＋挂到 / 选择器，全部委托在一个容器上
-  els.linkRow?.addEventListener('click', async event => {
-    const unlink = event.target.closest('[data-unlink-id]');
-    if (unlink) {
-      event.stopPropagation();
-      await detachRecord(Number(unlink.dataset.unlinkId));
-      return;
-    }
-    if (event.target.closest('[data-link-add]')) {
-      // 再点一次＝收起选择器
-      if (state.pickerOpen) {
-        closePicker();
-      } else {
-        state.pickerOpen = true;
-        renderLinkRow();
-        const input = els.linkRow.querySelector('[data-picker-input]');
-        input?.focus();
-        input?.addEventListener('input', () => void renderPickerResults(input.value));
-        input?.addEventListener('keydown', async ev => {
-          if (ev.key === 'Escape') {
-            ev.stopPropagation();
-            closePicker();
-            return;
-          }
-          if (ev.key !== 'Enter') return;
-          const first = els.linkRow.querySelector('[data-pick-id]');
-          if (first) await attachRecord(Number(first.dataset.pickId));
-        });
-      }
-      return;
-    }
-    if (event.target.closest('[data-pick-id]')) {
-      await attachRecord(Number(event.target.closest('[data-pick-id]').dataset.pickId));
-      return;
-    }
-    if (event.target.closest('[data-note-picker]')) return; // 选择器内部点击不外溢
-    if (event.target.closest('.nt-link-chip.is-dead')) return; // 已删除记录占位：连点也无动作（R06）
-    const chip = event.target.closest('.nt-link-chip[data-record-id]');
-    if (chip) {
-      await openRecordChip(Number(chip.dataset.recordId));
-    }
-  });
-
-  // Esc 优先级：选择器 > 菜单 > 返回记录。抽屉开着时不动（抽屉自己管 Esc）。
+  // Esc 优先级：菜单 > 返回记录。抽屉开着时不动（抽屉自己管 Esc）。
   document.addEventListener('keydown', event => {
     if (event.key !== 'Escape') return;
     if (!els.view || els.view.style.display === 'none') return;
-    if (state.pickerOpen) {
-      event.preventDefault();
-      closePicker();
-      return;
-    }
     if (state.menuOpen) {
       event.preventDefault();
       closeMenu();
@@ -1235,16 +1048,6 @@ async function openNotesFolderSafe() {
 }
 
 /** 点关联 chip：抽屉盖在笔记页上，关闭抽屉后仍停在本笔记（R03）。 */
-async function openRecordChip(recordId) {
-  try {
-    const drawer = await import('./rowDrawer.js');
-    drawer.openRowDrawer({ recordId });
-  } catch (error) {
-    console.error('打开记录失败:', error);
-    setStatus('打开记录失败', 'error');
-  }
-}
-
 /** 导出当前是否有未保存内容，供路由切换时判断。 */
 export function hasUnsavedChanges() {
   return state.dirty;
