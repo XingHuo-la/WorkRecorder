@@ -1949,3 +1949,16 @@ body[data-skin="v4"] .sh-cell.is-notefield .ft-note-list {
   line-height: 1.7 !important;
   color: var(--text-secondary) !important;
 }
+
+
+/* ==========================================================================
+   画布列表/画布视图跟随侧栏收起（2027-01-01）
+   --------------------------------------------------------------------------
+   .bd-view 是 position:fixed 的整屏层，left 写死 228px（v4）——
+   侧栏一收起只剩 64px，它却还停在 228px，整页（标题 + 列表）被推到右边一大截，
+   左边空出一条 164px 的墙。其他页面都在 .main-content 里自然回流，只有它是固定定位。
+   侧栏与 .main-content 是兄弟节点，用 ~ 选择器把收起态的 left 改回 64px 即可。
+   ========================================================================== */
+body[data-skin="v4"] #workspace-view .sidebar.is-collapsed ~ .main-content > .bd-view {
+  left: 64px !important;
+}
