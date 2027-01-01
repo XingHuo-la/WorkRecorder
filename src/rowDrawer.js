@@ -301,6 +301,9 @@ export function openRowDrawer(opts = {}) {
     noteCandidates: null,
     // 关联已有面板的筛选词
     noteFilter: '',
+    // 就地预览的笔记（rel_path；'' = 没展开）。点笔记先在这里读，不立刻跳走。
+    notePreviewRel: '',
+    notePreviewToken: 0,
     // 待确认「改挂」的笔记（已关联到别的记录，需要用户点一下确认）
     noteMoving: null,
     // 面板打开时挂的 window 捕获 Esc 监听器
@@ -888,7 +891,7 @@ function fieldsHtml(gridFields, row, layout, allHidden = false, notes = null, re
         <div class="sh-detail-cell sh-cell" data-key="${escapeHtml(field.key)}" data-row="${escapeHtml(row?.id ?? '')}" tabindex="-1">${drawValue(
           field,
           row?.values?.[field.key],
-          { placeholder: field.type === 'attachment' ? '点击添加附件' : '点击填写', notes, relationTitles }
+          { placeholder: field.type === 'attachment' ? '点击添加附件' : field.type === 'note' ? '点击挂笔记' : '点击填写', notes, relationTitles }
         )}</div>
       </div>`;
     })
@@ -2193,9 +2196,20 @@ function onBodyClick(ctx, event) {
   }
 
   // ⑦ 关联笔记：打开 / 解除关联 / 新建 / 关联已有 / 改挂确认
+  const notePreviewClose = event.target.closest('[data-note-preview-close]');
+  if (notePreviewClose) {
+    ctx.notePreviewRel = '';
+    renderNotes(ctx);
+    return;
+  }
+  const notePreviewEdit = event.target.closest('[data-note-preview-edit]');
+  if (notePreviewEdit) {
+    void openLinkedNote(ctx, notePreviewEdit.dataset.notePreviewEdit);
+    return;
+  }
   const noteOpen = event.target.closest('[data-note-open]');
   if (noteOpen) {
-    void openLinkedNote(ctx, noteOpen.dataset.noteOpen);
+    toggleNotePreview(ctx, noteOpen.dataset.noteOpen);
     return;
   }
 
@@ -2662,7 +2676,13 @@ function renderNotes(ctx) {
   // 藏起来会让「笔记」两个字的右边忽有忽无（R02 要求显示计数）。
   if (count) count.textContent = `· ${ctx.notes.length}`;
 
-  list.innerHTML = ctx.notes.length ? ctx.notes.map((note, i) => noteRowHtml(note, i)).join('') : emptyNotesHtml();
+  // 预览的那篇被解除关联 / 笔记没了 → 收起预览，别留一个指向空文章的块
+  if (ctx.notePreviewRel && !ctx.notes.some(note => String(note?.rel_path ?? '') === ctx.notePreviewRel)) {
+    ctx.notePreviewRel = '';
+  }
+  list.innerHTML = (ctx.notes.length ? ctx.notes.map((note, i) => noteRowHtml(note, i)).join('') : emptyNotesHtml())
+    + (ctx.notePreviewRel ? notePreviewHtml(ctx) : '');
+  if (ctx.notePreviewRel) void paintNotePreview(ctx);
 
   // 面板开着时底部入口收起：面板自带「取消」，看着两组按钮会以为其中一组是多余的
   if (foot) foot.hidden = Boolean(ctx.notePanel);
@@ -2683,9 +2703,9 @@ function refreshAttachmentFields(ctx) {
     if (cell.classList.contains('ft-cell-editing')) return;
     if (cell.querySelector('.ft-cell-editing')) return;
     const field = ctx.visibleFields.find(item => item.key === cell.dataset.key);
-    if (!field || field.type !== 'attachment') return;
+    if (!field || (field.type !== 'attachment' && field.type !== 'note')) return;
     cell.innerHTML = drawValue(field, ctx.row?.values?.[field.key], {
-      placeholder: '点击添加附件',
+      placeholder: field.type === 'note' ? '点击挂笔记' : '点击添加附件',
       notes: ctx.notes,
     });
   });
@@ -2777,6 +2797,59 @@ function isFreshNote(note) {
   const then = parseStamp(String(note?.updated_at ?? ''));
   if (!then) return false;
   return Date.now() - then.getTime() < 24 * 60 * 60 * 1000;
+}
+
+// ---- 就地阅读预览（不离开抽屉） ----
+
+/**
+ * 点笔记先展开一块只读预览，而不是关掉抽屉跳到笔记页。
+ * 抽屉是「看记录」的地方，读完这段往往还要接着看别的字段；
+ * 真正的编辑仍然去笔记页（预览头部给入口）。
+ */
+function notePreviewHtml(ctx) {
+  const rel = String(ctx.notePreviewRel || '');
+  const note = ctx.notes.find(item => String(item?.rel_path ?? '') === rel);
+  if (!note) return '';
+  const title = String(note.title ?? '').trim() || '未命名笔记';
+  return `<div class="rd-note-preview" data-note-preview>
+      <div class="rd-note-preview-head">
+        <span class="rd-note-preview-title">${escapeHtml(title)}</span>
+        <span class="rd-note-preview-meta">${escapeHtml(noteMetaText(note))}</span>
+        <span class="rd-note-preview-gap"></span>
+        <button type="button" class="rd-link-btn" data-note-preview-edit="${escapeHtml(rel)}">去笔记页编辑</button>
+        <button type="button" class="rd-note-preview-close" data-note-preview-close title="收起预览" aria-label="收起预览">×</button>
+      </div>
+      <div class="rd-note-preview-body markdown-body" data-note-preview-body></div>
+    </div>`;
+}
+
+/** 把笔记正文渲染进预览块：先纯文本顶上，markdown 回来再换（和抽屉正文同一套降级）。 */
+async function paintNotePreview(ctx) {
+  const rel = String(ctx.notePreviewRel || '');
+  const host = section(ctx, 'notes')?.querySelector('[data-note-preview]');
+  if (!rel || !host) return;
+  const note = ctx.notes.find(item => String(item?.rel_path ?? '') === rel);
+  if (!note) return;
+  const body = host.querySelector('[data-note-preview-body]');
+  if (!body) return;
+  const token = (ctx.notePreviewToken = (ctx.notePreviewToken || 0) + 1);
+  const source = String(note.content ?? '');
+  body.innerHTML = plainTextHtml(source);
+  try {
+    const html = await renderMarkdown(source);
+    // 回来时用户可能已经收起预览 / 换了一篇 / 抽屉关了：过期的渲染一律丢掉
+    if (token !== ctx.notePreviewToken || ctx.notePreviewRel !== rel || !body.isConnected) return;
+    body.innerHTML = html;
+  } catch (error) {
+    console.warn('[rowDrawer] 笔记预览渲染失败，降级为纯文本', error);
+  }
+}
+
+function toggleNotePreview(ctx, relPath) {
+  const rel = String(relPath ?? '');
+  if (!rel) return;
+  ctx.notePreviewRel = ctx.notePreviewRel === rel ? '' : rel;
+  renderNotes(ctx);
 }
 
 // ---- 打开 / 解除关联 ----

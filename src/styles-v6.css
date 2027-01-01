@@ -1838,3 +1838,114 @@ body[data-skin="v4"] .sheet-pane .sh-table .sh-cell.has-bg.is-active {
     color-mix(in srgb, var(--color-text) 13%, transparent)
   ) !important;
 }
+
+
+/* ==========================================================================
+   笔记列（field.type === 'note'）与抽屉内笔记预览（2027-01-01）
+   —— 笔记不再只借附件列显示：独立列有加号入口；抽屉里点笔记先就地读。
+   ========================================================================== */
+
+body[data-skin="v4"] .sh-cell.is-notefield .ft-note-list {
+  margin-left: 0 !important;
+  padding-right: 20px !important;
+}
+
+.ft-note-add {
+  position: absolute !important;
+  right: 5px !important;
+  bottom: 5px !important;
+  z-index: 3 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 18px !important;
+  height: 18px !important;
+  border-radius: 5px !important;
+  background: rgba(8, 12, 22, .62) !important;
+  color: #fff !important;
+  font-size: 12px !important;
+  line-height: 1 !important;
+  cursor: pointer !important;
+  opacity: .45 !important;
+  transition: opacity .12s ease, background .12s ease !important;
+}
+
+.sh-table .sh-cell:hover .ft-note-add,
+.sh-detail-cell:hover .ft-note-add {
+  opacity: 1 !important;
+  background: var(--color-primary) !important;
+}
+
+.sh-notepick-plus {
+  flex: none !important;
+  width: 16px !important;
+  text-align: center !important;
+  font-size: 13px !important;
+  line-height: 1 !important;
+  color: var(--color-primary) !important;
+}
+
+.sh-notepick-empty {
+  padding: 8px 10px !important;
+  font-size: 12px !important;
+  color: var(--text-muted) !important;
+}
+
+/* 抽屉里就地读笔记：不关抽屉、不跳页 */
+.rd-note-preview {
+  margin: 10px 0 2px !important;
+  padding: 10px 12px 12px !important;
+  border: 1px solid var(--border-light) !important;
+  border-radius: 8px !important;
+  background: color-mix(in srgb, var(--color-text) 3%, transparent) !important;
+}
+
+.rd-note-preview-head {
+  display: flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+  margin-bottom: 8px !important;
+}
+
+.rd-note-preview-title {
+  min-width: 0 !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  white-space: nowrap !important;
+  font-size: 13px !important;
+  font-weight: 600 !important;
+  color: var(--text-primary) !important;
+}
+
+.rd-note-preview-meta {
+  flex: none !important;
+  font-size: 11.5px !important;
+  color: var(--text-muted) !important;
+}
+
+.rd-note-preview-gap { flex: 1 1 auto !important; }
+
+.rd-note-preview-close {
+  flex: none !important;
+  border: 0 !important;
+  background: transparent !important;
+  color: var(--text-muted) !important;
+  cursor: pointer !important;
+  font-size: 14px !important;
+  line-height: 1 !important;
+  padding: 2px 5px !important;
+  border-radius: 4px !important;
+}
+
+.rd-note-preview-close:hover {
+  background: color-mix(in srgb, var(--color-text) 8%, transparent) !important;
+  color: var(--text-primary) !important;
+}
+
+.rd-note-preview-body {
+  max-height: 320px !important;
+  overflow: auto !important;
+  font-size: 13px !important;
+  line-height: 1.7 !important;
+  color: var(--text-secondary) !important;
+}

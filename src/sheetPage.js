@@ -26,7 +26,7 @@ import { pickAttachmentItems, storeImageFile, setAttachmentNotifier, readClipboa
 // 笔记在附件列里就是一个附件项：映射来自 note_record（随笔记文件同步），
 // 解绑只摘当前这一条记录的 id。**不把笔记路径抄进 attachments** ——
 // 笔记改名/移动一次，附件数组里就会留下一条永远点不开的死链。
-import { listNotes, addNoteRecord, removeNoteRecord } from './notesStore.js';
+import { listNotes, addNoteRecord, removeNoteRecord, writeNote } from './notesStore.js';
 // 剪贴板表格：解析在 clipboardTable（纯函数，可单测），预览与落库在 clipboardImport。
 // 分两层是因为「HTML → 矩阵」与「矩阵 → 库」的失败模式完全不同：
 // 前者是格式问题（要能单独测），后者是写库问题（要能回滚）。
@@ -466,6 +466,12 @@ function notesForRecord(recordId) {
   return state.notesByRecord.get(String(recordId)) || undefined;
 }
 
+/** 笔记列的「文本形态」：这一行挂着的笔记标题，供筛选 / 搜索 / 排序使用。 */
+function noteCellText(row) {
+  const list = notesForRecord(row?.id) || [];
+  return list.map(item => String(item.title || item.relPath || item.rel_path || '')).filter(Boolean).join('、');
+}
+
 // 笔记在别处（抽屉 / 笔记页）被挂上或摘掉后，重进表 / 重画这一行时要能跟上
 async function reloadRecordNotes() {
   try {
@@ -538,7 +544,7 @@ function filterRows(rows) {
     if (defs.length) {
       list = list.filter(row =>
         defs.every(({ filter, field, target, lower }) => {
-          const raw = displayValue(field, row.values[filter.key]);
+          const raw = field.type === 'note' ? noteCellText(row) : displayValue(field, row.values[filter.key]);
           switch (filter.op) {
             case 'equals': return raw === target;
             case 'not_equals': return raw !== target;
@@ -555,7 +561,7 @@ function filterRows(rows) {
     const keyword = state.search.toLowerCase();
     const fields = visibleFields();
     list = list.filter(row =>
-      fields.some(field => searchTextOf(field, row.values[field.key]).toLowerCase().includes(keyword))
+      fields.some(field => (field.type === 'note' ? noteCellText(row) : searchTextOf(field, row.values[field.key])).toLowerCase().includes(keyword))
     );
   }
   if (state.sorts.length) {
@@ -571,7 +577,7 @@ function filterRows(rows) {
           index,
           num: field.type === 'number' ? Number(raw) : NaN,
           bool: field.type === 'checkbox' ? (raw ? 1 : 0) : 0,
-          str: String(displayValue(field, raw)),
+          str: field.type === 'note' ? noteCellText(row) : String(displayValue(field, raw)),
         };
       });
       keyed.sort((a, b) => {
@@ -1539,6 +1545,13 @@ function startCellEdit(field, row, cellEl, opts = {}) {
   if (!cellEl || cellEl.classList.contains('ft-cell-editing')) return;
   if (field.type === 'attachment') {
     openAttachmentEditor(cellEl, field, row);
+    return;
+  }
+  // 笔记列没有可编辑的值：双击有笔记就开第一篇，空的直接挑一篇挂上
+  if (field.type === 'note') {
+    const notes = notesForRecord(row.id) || [];
+    if (notes.length) void openNoteFromTable(notes[0].relPath || notes[0].rel_path);
+    else void openNotePicker(cellEl, row);
     return;
   }
   openCellEditor(cellEl, field, row.values[field.key], {
@@ -2816,6 +2829,7 @@ function openCellMenuFor(cellEl, field, row) {
         clearCells(selectedCoords());
         return;
       }
+      if (field.type === 'note') return;
       const empty = field.type === 'checkbox' ? false : field.type === 'attachment' ? [] : '';
       commitCell(field, row, cellEl, empty);
     },
@@ -2930,7 +2944,7 @@ async function openAttachmentAddMenu(anchorEl, field, row, cellEl) {
 /** 只重画附件列的格子：挂/摘一篇笔记不必把整表重排（滚动位置也会丢）。 */
 function repaintAttachmentCells(recordId = null) {
   if (!host) return;
-  const keys = new Set(state.fields.filter(field => field.type === 'attachment').map(field => field.key));
+  const keys = new Set(state.fields.filter(field => field.type === 'attachment' || field.type === 'note').map(field => field.key));
   if (!keys.size) return;
   host.querySelectorAll('.sh-cell[data-row][data-key]').forEach(cellEl => {
     if (!keys.has(cellEl.dataset.key)) return;
@@ -3067,7 +3081,42 @@ async function detachNoteFromRow(relPath, recordId) {
   }
 }
 
-/** 「＋」→ 挂一篇笔记：列出还没挂到这一行的笔记，点一条即挂上。 */
+/** 本地时间戳，与笔记模块的 nowString 同格式（YYYY-MM-DD HH:mm:ss）。 */
+function noteStampNow() {
+  const now = new Date();
+  const pad = n => String(n).padStart(2, '0');
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+}
+
+/** 就地新建一篇笔记并挂到这一行：写文件 → 刷新关联 → 打开笔记页继续写。 */
+async function createNoteForRow(row) {
+  if (!row) return;
+  try {
+    const appData = window.__wrAppData?.() || {};
+    const defaultTag = appData.tags?.[0] || '未分类';
+    const stamp = noteStampNow();
+    const saved = await writeNote({
+      title: '未命名笔记',
+      content: '',
+      note_type: 'idea',
+      status: 'usable',
+      tag: defaultTag,
+      sub_tag: '',
+      created_at: stamp,
+      updated_at: stamp,
+      record_ids: [Number(row.id)],
+    });
+    if (!saved?.rel_path) throw new Error('后端未返回保存结果');
+    await reloadRecordNotes();
+    repaintAttachmentCells(row.id);
+    toast('已新建并挂到这一行');
+    await openNoteFromTable(saved.rel_path);
+  } catch (error) {
+    toast(`新建笔记失败：${error?.message || error}`, 'danger');
+  }
+}
+
+/** 「＋」→ 挂一篇笔记：列出还没挂到这一行的笔记，点一条即挂上；第一项可以就地新建。 */
 async function openNotePicker(anchorEl, row) {
   if (!row) return;
   const notes = await listNotes().catch(() => []);
@@ -3075,10 +3124,6 @@ async function openNotePicker(anchorEl, row) {
   const options = (Array.isArray(notes) ? notes : [])
     .filter(item => item && item.rel_path && !linked.has(String(item.rel_path)))
     .slice(0, 50);
-  if (!options.length) {
-    toast('没有可挂的笔记（要么一篇都没有，要么都挂在这一行了）', 'info');
-    return;
-  }
   const items = options
     .map(item => {
       const rel = String(item.rel_path);
@@ -3097,9 +3142,21 @@ async function openNotePicker(anchorEl, row) {
       <span class="sh-menu-sub">${options.length} 篇可选</span>
     </div>
     <div class="sh-menu-sep"></div>
-    <div class="sh-notepick-list">${items}</div>`);
+    <div class="sh-notepick-list">
+      <button type="button" class="sh-notepick-item sh-notepick-new" data-note-new="1">
+        <span class="sh-notepick-plus" aria-hidden="true">＋</span>
+        <span class="sh-notepick-title">新建笔记并挂上</span>
+        <span class="sh-notepick-meta">写完自动挂到这一行</span>
+      </button>
+      ${items || '<div class="sh-notepick-empty">没有其它可挂的笔记</div>'}
+    </div>`);
   if (!el) return;
   el.addEventListener('click', async event => {
+    if (event.target.closest('[data-note-new]')) {
+      closeFloats();
+      await createNoteForRow(row);
+      return;
+    }
     const pick = event.target.closest('[data-note-pick]');
     if (!pick) return;
     const rel = pick.dataset.notePick;
@@ -3109,7 +3166,7 @@ async function openNotePicker(anchorEl, row) {
       await addNoteRecord(rel, row.id);
       await reloadRecordNotes();
       repaintAttachmentCells(row.id);
-      toast('已挂到这一行的附件列');
+      toast('已挂到这一行');
     } catch (error) {
       toast(`挂笔记失败：${error?.message || error}`, 'danger');
     }
@@ -3131,6 +3188,8 @@ function coercePasteValue(field, raw) {
     }
     case 'attachment':
       return null; // 文本粘不进附件列
+    case 'note':
+      return null; // 笔记列没有值，粘文本无处可放
     case 'relation':
       // 关联列的值是「另一张表里的行 id」，一段纯文本对不上任何一行。
       // 硬塞进去只会得到一串渲染成空白的脏值（用户以为粘成功了），所以跳过并计数。
@@ -4432,6 +4491,8 @@ function selectedCoords() {
 }
 
 function blankFor(field) {
+  // 笔记列没有值可清：清空 = 解绑，只能走胶囊上的 ×，不能按 Delete 顺手抹掉
+  if (field.type === 'note') return undefined;
   if (field.type === 'checkbox') return false;
   if (field.type === 'attachment') return [];
   return '';
@@ -5282,6 +5343,16 @@ function onHostClick(event) {
   const relChip = event.target.closest('[data-rel-open]');
   if (relChip) {
     openLinkedRecord(relChip.dataset.relOpen);
+    return;
+  }
+
+  // 笔记格右下角的「＋」：挑一篇已有笔记挂上，或就地新建一篇
+  const noteAdd = event.target.closest('[data-note-add]');
+  if (noteAdd) {
+    const cellEl = noteAdd.closest('.sh-cell');
+    const field = cellEl && state.fields.find(item => item.key === cellEl.dataset.key);
+    const row = cellEl && state.rows.find(item => String(item.id) === String(cellEl.dataset.row));
+    if (field && row) void openNotePicker(noteAdd, row);
     return;
   }
 

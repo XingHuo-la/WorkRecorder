@@ -19,7 +19,7 @@ import { fieldPrecisionOf, shortDateText } from './dateValue.js';
 
 // 类型展示顺序（列头菜单的「字段类型」面板按此排列，对齐设计稿③）
 // relation 放最后：它是「指向别的表」的列，与前面那些「本表内的值」不是一类。
-export const FIELD_TYPE_ORDER = ['text', 'number', 'select', 'multi_select', 'date', 'checkbox', 'attachment', 'relation'];
+export const FIELD_TYPE_ORDER = ['text', 'number', 'select', 'multi_select', 'date', 'checkbox', 'attachment', 'note', 'relation'];
 
 export const FIELD_TYPE_LABELS = {
   text: '文本',
@@ -29,6 +29,7 @@ export const FIELD_TYPE_LABELS = {
   date: '日期',
   checkbox: '复选框',
   attachment: '图片 / 附件',
+  note: '笔记',
   relation: '关联记录',
 };
 
@@ -40,6 +41,7 @@ const TYPE_ICON_IDS = {
   date: 'ic-type-date',
   checkbox: 'ic-type-checkbox',
   attachment: 'ic-type-attachment',
+  note: 'ic-notebook',
   relation: 'ic-connector',
 };
 
@@ -394,6 +396,17 @@ export function attachmentGallery(row, field) {
   });
 }
 
+// 「笔记」字段专属：值不存在 values 里，格子里显示的是这一行挂着的笔记（读 note_record）。
+// 它跟附件列里那截笔记胶囊是同一套 DOM/交互，只是不再借附件列的位置。
+function renderNoteCell(field, ctx) {
+  const notes = (Array.isArray(ctx?.notes) ? ctx.notes : [])
+    .map(item => ({ relPath: String(item?.relPath ?? item?.rel_path ?? ''), title: String(item?.title ?? '') }))
+    .filter(item => item.relPath);
+  const addBtn = '<span class="ft-note-add" data-note-add="1" title="挂一篇笔记">＋</span>';
+  if (!notes.length) return `${renderEmpty(ctx)}${addBtn}`;
+  return `${renderNotePart(notes)}${addBtn}`;
+}
+
 // 笔记胶囊。data-note-open / data-note-detach 与抽屉笔记区同名 ——
 // 抽屉里点的还是同一套处理函数，表格自己接一份。
 function renderNotePart(notes) {
@@ -464,6 +477,7 @@ export function renderCell(field, value, ctx = {}) {
     case 'date': return renderDateCell(value, ctx);
     case 'checkbox': return renderCheckboxCell(value, ctx);
     case 'attachment': return renderAttachmentCell(value, ctx);
+    case 'note': return renderNoteCell(field, ctx);
     // 关联的文案来自别的表，渲染层不查库：宿主把「被引 id → 标题」查好塞进 ctx
     case 'relation': return renderRelationCell(value, ctx);
     case 'text':
@@ -972,6 +986,8 @@ export function openCellEditor(cellEl, field, value, actions) {
     case 'date': openDateEditor(cellEl, field, value, actions); break;
     case 'checkbox': openCheckboxEditor(cellEl, field, value, actions); break;
     case 'attachment': openAttachmentEditor(cellEl, field, value, actions); break;
+    // 笔记列没有可编辑的「值」：挂/摘走胶囊上的按钮与单元格事件，双击由宿主自己接
+    case 'note': break;
     case 'relation': openRelationPicker(cellEl, field, value, actions); break;
     case 'text':
     default: openTextEditor(cellEl, field, value, actions); break;

@@ -170,7 +170,7 @@ const CHIP_PREFER = ['select', 'multi_select', 'number', 'date', 'checkbox'];
 export function guessCardFields(fields = [], titleField = null, groupField = null) {
   const skip = new Set([titleField?.key, groupField?.key].filter(Boolean));
   const list = (fields || []).filter(
-    field => field.key && !skip.has(field.key) && Number(field.visible) !== 0 && field.type !== 'attachment' && field.type !== 'created_at'
+    field => field.key && !skip.has(field.key) && Number(field.visible) !== 0 && field.type !== 'attachment' && field.type !== 'note' && field.type !== 'created_at'
   );
   const preferred = list.filter(field => CHIP_PREFER.includes(field.type));
   const rest = list.filter(field => !CHIP_PREFER.includes(field.type) && field.type !== 'relation');

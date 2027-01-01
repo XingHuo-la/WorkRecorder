@@ -391,7 +391,7 @@ export function renderCardHtml(opts = {}) {
       const attrs = preview
         ? ''
         : ` data-key="${escapeHtml(field.key)}" data-row="${escapeHtml(row?.id ?? '')}" tabindex="-1"`;
-      const placeholder = field.type === 'attachment' ? '点击添加附件' : field.type === 'relation' ? '点击关联' : '点击填写';
+      const placeholder = field.type === 'attachment' ? '点击添加附件' : field.type === 'note' ? '点击挂笔记' : field.type === 'relation' ? '点击关联' : '点击填写';
       const cell = renderCell(field, value, {
         solidPill: true,
         placeholder,

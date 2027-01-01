@@ -430,6 +430,7 @@ export function openRowMenu(anchor, row, index, handlers = {}) {
 export function openCellMenu(anchor, { field, value, hasImages = false, hasItems = false, count = 1 }, handlers = {}) {
   const typeLabel = FIELD_TYPE_LABELS[field.type] || field.type;
   const isAttachment = field.type === 'attachment';
+  const isNote = field.type === 'note';
   const el = openPopover(anchor, 'sh-cellmenu', `
     <div class="sh-menu-head">
       <span class="sh-menu-title">${escapeHtml(field.label)}</span>
@@ -443,7 +444,7 @@ export function openCellMenu(anchor, { field, value, hasImages = false, hasItems
       <svg class="wr-icon" aria-hidden="true"><use href="#ic-insert-right"/></svg>粘贴（覆盖）
     </button>
     <button type="button" class="sh-menu-item" data-act="edit">
-      <svg class="wr-icon" aria-hidden="true"><use href="#ic-pencil"/></svg>${isAttachment ? (hasItems ? '管理附件…' : '添加附件…') : '编辑内容'}
+      <svg class="wr-icon" aria-hidden="true"><use href="#ic-pencil"/></svg>${isNote ? '挂一篇笔记…' : isAttachment ? (hasItems ? '管理附件…' : '添加附件…') : '编辑内容'}
     </button>
     <button type="button" class="sh-menu-item" data-act="format">
       <svg class="wr-icon" aria-hidden="true"><use href="#ic-sliders"/></svg>设置单元格格式…
@@ -452,10 +453,10 @@ export function openCellMenu(anchor, { field, value, hasImages = false, hasItems
       <svg class="wr-icon" aria-hidden="true"><use href="#ic-search"/></svg>查看大图
     </button>` : ''}
     <div class="sh-menu-sep"></div>
-    <button type="button" class="sh-menu-item" data-act="clear">
+    ${isNote ? '' : `<button type="button" class="sh-menu-item" data-act="clear">
       <svg class="wr-icon" aria-hidden="true"><use href="#ic-close"/></svg>${count > 1 ? `清空 ${count} 格` : '清空内容'}
     </button>
-    <div class="sh-menu-sep"></div>
+    <div class="sh-menu-sep"></div>`}
     <button type="button" class="sh-menu-item" data-act="insertAbove">
       <svg class="wr-icon" aria-hidden="true"><use href="#ic-insert-left"/></svg>上方插入一行
     </button>
@@ -884,6 +885,12 @@ export function openFieldPanel({ field = null, sheetName, tables = [], selfTable
       </div>
 
       ${
+        state.type === 'note'
+          ? `<div class="sh-hint">笔记列不存值：格子里显示这一行挂着的笔记。点格子右下角「＋」挂已有笔记或新建一篇；同一篇笔记可以挂到多行，解除关联不删文件。</div>`
+          : ''
+      }
+
+      ${
         state.type === 'text'
           ? `<div class="sh-label sh-label-gap">内容显示</div>
              <div class="sh-seg" data-seg="wrap">
@@ -1036,6 +1043,7 @@ export function openFieldPanel({ field = null, sheetName, tables = [], selfTable
       case 'select':
       case 'multi_select': return state.options[0]?.value ?? '';
       case 'attachment': return [];
+      case 'note': return '';
       // 关联的预览不查库：给两个假 id + 假标题，让用户看清「标题 + 胶囊」长什么样
       case 'relation': return state.multiple ? [1, 2] : [1];
       default: return '示例文本';
@@ -1045,6 +1053,7 @@ export function openFieldPanel({ field = null, sheetName, tables = [], selfTable
   const previewCtx = () => ({
     placeholder: '（空）',
     solidPill: true,
+    notes: state.type === 'note' ? [{ relPath: '示例笔记.md', title: '示例笔记' }] : [],
     relationTitles: new Map([
       ['1', { title: '示例记录', deleted: false }],
       ['2', { title: '另一条记录', deleted: false }],
