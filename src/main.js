@@ -1,6 +1,7 @@
 import { loadData, appData, dbQueryStrict, dbExecuteStrict } from './data.js';
 import { logToFile, markLogReady } from './logger.js';
 import { askBeforeLeave } from './saveGuard.js';
+import { containFocus } from './modalFocus.js';
 import { initSettingsModule } from './settings.js';
 import { setAutoRowMax } from './rowMetrics.js';
 import { initQuickCapture } from './quickCapture.js';
@@ -234,8 +235,14 @@ function setupDashboardChrome() {
   // v4：捕获浮层从「工作台内部的一块」升级成全局浮层。
   // 工作台页面已下线，浮层如果还挂在 #subview-dashboard 里，
   // 父容器 display:none 会把它一起藏掉（Ctrl+Shift+Space 看着像没反应）。
-  // 直接挂到 body 下，位置交给 styles-v4.css 的 .wb-popover。
-  if (popover.parentElement !== document.body) document.body.appendChild(popover);
+  // 遮罩实际接住点击，避免收起时同时操作后面的表格或导航。
+  const mask = document.createElement('div');
+  mask.className = 'capture-mask';
+  mask.hidden = true;
+  document.body.appendChild(mask);
+  mask.appendChild(popover);
+  const libBtn = document.getElementById('lib-capture');
+  let releaseCapture;
 
   const dateEl = document.getElementById('wb-date');
   if (dateEl) {
@@ -245,36 +252,37 @@ function setupDashboardChrome() {
   }
 
   const setOpen = open => {
+    mask.hidden = !open;
     popover.hidden = !open;
     // 同时写行内 display：旧层给 .wb-popover 写过 display:block !important，
     // 只切 hidden 属性在部分主题下会压不掉。
     popover.style.display = open ? 'block' : 'none';
     openBtn.setAttribute('aria-expanded', String(open));
-    if (open) requestAnimationFrame(() => input?.focus());
+    libBtn?.setAttribute('aria-expanded', String(open));
+    if (open) {
+      releaseCapture ??= containFocus(popover, () => setOpen(false));
+      input?.focus();
+    } else {
+      releaseCapture?.();
+      releaseCapture = null;
+    }
   };
   setOpen(false);
 
   openBtn.addEventListener('click', () => setOpen(popover.hidden));
+  libBtn?.addEventListener('click', () => setOpen(true));
+  document.getElementById('capture-close')?.addEventListener('click', () => setOpen(false));
+  mask.addEventListener('click', event => {
+    if (event.target === mask) setOpen(false);
+  });
 
   // 顶栏搜索图标：命令面板是全应用唯一搜索入口，这里只是换个位置唤起它。
   document.getElementById('wb-search-btn')?.addEventListener('click', () => {
     window.__wrOpenPalette?.();
   });
 
-  // 唤起它的那次点击与「点空白关闭」是同一个事件链：触发按钮上的 click 会继续冒泡到
-  // document，那时浮层已经打开，于是被判定成「点了外部」立刻关掉 —— 表现为闪一下就没。
-  // 所以把这三个入口的点击排除在关闭判断之外。
-  const OPEN_TRIGGER_SELECTOR = '#rec-add-btn, #capture-open-btn, #cmdk-overlay';
-
-  document.addEventListener('click', event => {
-    if (popover.hidden) return;
-    if (event.target.closest?.(OPEN_TRIGGER_SELECTOR)) return;
-    if (popover.contains(event.target)) return;
-    setOpen(false);
-  });
-
   document.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && !popover.hidden) setOpen(false);
+    if (event.isComposing || event.keyCode === 229) return;
     if (event.ctrlKey && event.shiftKey && event.code === 'Space') {
       event.preventDefault();
       setOpen(popover.hidden);
@@ -364,7 +372,7 @@ function collectRecentNotes() {
 async function openRecentNote(relPath) {
   if (!relPath) return;
   try {
-    await window.__wrRouteTo?.('nav-notes');
+    if (await window.__wrRouteTo?.('nav-notes') === false) return;
     await openNote(relPath);
   } catch (error) {
     logToFile('error', `打开最近笔记失败 ${relPath}: ${error?.stack || error}`);
@@ -426,7 +434,7 @@ window.showModal = function(title, htmlContent, onReady, onConfirm, options = {}
     overlay = document.createElement('div');
     overlay.id = 'global-modal-overlay'; overlay.className = 'custom-modal-overlay';
     overlay.innerHTML = `
-      <div class="custom-modal">
+      <div class="custom-modal" role="dialog" aria-modal="true" aria-labelledby="global-modal-title">
         <h3 id="global-modal-title" style="margin-top:0; color:var(--text-main); border-bottom:1px solid var(--border-medium); padding-bottom:15px; margin-bottom:20px;"></h3>
         <div id="global-modal-body"></div>
         <div class="modal-actions" style="display:flex; justify-content:flex-end; gap:12px; margin-top:25px; border-top:1px dashed var(--border-medium); padding-top:15px;">
@@ -437,10 +445,7 @@ window.showModal = function(title, htmlContent, onReady, onConfirm, options = {}
     document.body.appendChild(overlay);
     overlay.addEventListener('click', (e) => {
       if (e.target !== overlay) return;
-      overlay.style.display = 'none';
-      const onCancel = overlay._onCancel;
-      overlay._onCancel = null;
-      if (onCancel) onCancel();
+      document.getElementById('global-modal-cancel')?.click();
     });
 
     const modal = overlay.querySelector('.custom-modal');
@@ -476,14 +481,20 @@ window.showModal = function(title, htmlContent, onReady, onConfirm, options = {}
   const newCancel = cancelBtn.cloneNode(true); cancelBtn.parentNode.replaceChild(newCancel, cancelBtn);
   const newConfirm = confirmBtn.cloneNode(true); confirmBtn.parentNode.replaceChild(newConfirm, confirmBtn);
 
+  overlay._releaseFocus?.(false);
+  const release = containFocus(overlay, () => newCancel.click());
+  overlay._releaseFocus = release;
   newCancel.onclick = () => {
+    if (newConfirm.disabled) return;
     overlay.style.display = 'none';
+    release();
     const onCancel = overlay._onCancel;
     overlay._onCancel = null;
     if (onCancel) onCancel();
   };
   const bodyEl = document.getElementById('global-modal-body');
   if (onReady) onReady(bodyEl);
+  if (!overlay.contains(document.activeElement)) newCancel.focus({ preventScroll:true });
   newConfirm.onclick = async () => {
     if (newConfirm.disabled) return;
     newConfirm.disabled = true;
@@ -491,8 +502,9 @@ window.showModal = function(title, htmlContent, onReady, onConfirm, options = {}
     newConfirm.innerText = '处理中…';
     try {
       const success = await onConfirm(bodyEl);
-      if (success !== false) {
+      if (success !== false && overlay._releaseFocus === release) {
         overlay.style.display = 'none';
+        release();
         overlay._onCancel = null;
       }
     } finally {
@@ -603,9 +615,13 @@ function setupRouting() {
     if (tableView && tableView.style.display !== 'none' && id !== 'nav-table') {
       try {
         const verdict = await askBeforeLeave();
-        if (verdict === 'cancel') return;
+        if (verdict === 'cancel') return false;
         if (verdict === 'discard') await discardSheetEdits();
-      } catch (error) { logToFile('error', `表格草稿处理失败: ${error?.stack || error}`); }
+      } catch (error) {
+        logToFile('error', `表格草稿处理失败: ${error?.stack || error}`);
+        toast('处理草稿失败，请重试', 'danger');
+        return false;
+      }
     }
 
     // 离开笔记页前先把未保存的草稿刷到磁盘
@@ -657,7 +673,10 @@ function setupRouting() {
     if (id === 'nav-table') {
       // 表格页自己维护 rows（行内编辑只改它自己的缓存），每次切回都重读一次，
       // 否则从白板/笔记回来会看到改之前的值。
-      try { await window.__wrRefreshRecordTable?.(); } catch (error) { logToFile('error', `表格刷新失败: ${error?.stack || error}`); }
+      try { return await window.__wrRefreshRecordTable?.(); } catch (error) {
+        logToFile('error', `表格刷新失败: ${error?.stack || error}`);
+        return false;
+      }
     }
     if (id === 'nav-board') {
       try { await initBoardPage(); } catch (error) { logToFile('error', `画布初始化失败: ${error?.stack || error}`); }
@@ -683,7 +702,7 @@ function setupRouting() {
       // 先回表格页：路由会把页面重置成「表库」，所以接下来必须走 openDetail
       // 而不是 openSheetTab —— 后者只画表不切模式，表会落在隐藏的详情层里
       // （2026-11-28 实测：在表格页点抽屉里的子表卡片，人被带回库列表）。
-      await window.__wrRouteTo?.('nav-table');
+      if (await window.__wrRouteTo?.('nav-table') === false) return false;
       if (typeof openTableDetail === 'function') {
         const opened = await openTableDetail(`table:${sheetId}`);
         if (opened) return true;
@@ -703,8 +722,11 @@ function setupRouting() {
   window.__wrLocateRow = async (tableId, rowId) => {
     if (tableId == null || rowId == null) return false;
     try {
-      await locateRow(tableId, rowId);
-      return true;
+      if (!document.getElementById('nav-table')?.classList.contains('active')) {
+        if (await window.__wrRouteTo('nav-table') === false) return false;
+      }
+      if (!await openTableDetail?.(`table:${tableId}`, { locate:true })) return false;
+      return await locateRow(tableId, rowId);
     } catch (error) {
       logToFile('error', `定位表格行失败: ${error?.stack || error}`);
       toast(`定位失败：${error?.message || error}`, 'danger');
@@ -748,6 +770,24 @@ function setupRecordsView() {
   const icon = id => `<svg class="wr-icon" aria-hidden="true"><use href="#${id}"/></svg>`;
 
   let sheetList = [];
+  const shortcuts = document.getElementById('sheet-shortcuts');
+  const searchBox = document.getElementById('lib-find');
+  const storedIds = key => {
+    try {
+      const ids = JSON.parse(appData.settings[key] || '[]');
+      return Array.isArray(ids) ? ids.map(String) : [];
+    } catch { return []; }
+  };
+  let stars = storedIds('ui.starred_tables');
+  let recent = storedIds('ui.recent_tables');
+  let pendingPrefs = Promise.resolve();
+  function remember(key, ids) {
+    const value = JSON.stringify(ids);
+    appData.settings[key] = value;
+    pendingPrefs = pendingPrefs.then(() => dbExecuteStrict(
+      'INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', [key, value]
+    )).catch(error => logToFile('warn', '表格快捷入口未保存 ' + error));
+  }
   let sheetReady = false;
   let defaultTableId = null;  // 快速记录的落点，列表上用「默认」徽标标出来
   let mode = 'list';         // list | detail
@@ -792,11 +832,36 @@ function setupRecordsView() {
     }
   };
 
+  function renderShortcuts() {
+    if (!shortcuts) return;
+    const byId = new Map(sheetList.map(t => [String(t.id), t]));
+    const group = (label, ids, mark) => {
+      const items = ids.map(id => byId.get(id)).filter(Boolean);
+      if (items.length === 0) return '';
+      return `<h3>${label}</h3>` + items.map(item => {
+        const name = escapeHtml(item.name);
+        const on = mode === 'detail' && current === 'table:' + item.id;
+        return `<button type="button" data-jump="${escapeHtml(String(item.id))}" title="${name}" aria-current="${on}">${icon(mark)}<span>${name}</span></button>`;
+      }).join('');
+    };
+    shortcuts.innerHTML = group('收藏', stars, 'ic-star') +
+      group('最近打开', recent.filter(id => !stars.includes(id)).slice(0,5), 'ic-table');
+  }
+  function toggleStar(id) {
+    stars = stars.includes(id) ? stars.filter(v => v !== id) : [id, ...stars];
+    remember('ui.starred_tables', stars);
+    renderLibrary();
+    listEl.querySelector(`[data-star="${CSS.escape(id)}"]`)?.focus({preventScroll:true});
+  }
   const renderLibrary = () => {
     // 基础表以前是硬编码的第一行（is-fixed，没有 ⋯ 菜单）。
     // v15 起它只是 sheet 里 kind='preset' 的一行，所以这里不再特判位置，
     // 只多一个「预置」徽标 —— 排序值 -1 让它在最上面，但那是排序，不是特权。
-    const rows = sheetList.map(item => {
+    renderShortcuts();
+    const term = searchBox?.value.trim().toLowerCase() || '';
+    const matches = term ? sheetList.filter(t => [t.name,t.note].some(v => String(v || '').toLowerCase().includes(term))) : sheetList;
+    const rows = matches.map(item => {
+      const starred = stars.includes(String(item.id));
       const preset = isPreset(item);
       // 默认表才是「这类表」的身份：可以没有预置表，但一定有一张默认表。
       const isDefault = String(item.id) === String(defaultTableId);
@@ -805,7 +870,8 @@ function setupRecordsView() {
       // 以前下面是「N 字段 · M 条记录 · N 个视图」+ 摊开的字段清单，
       // 一屏七八张表全是同色小字，读不出任何区别 —— 那些数字进表就看得到，
       // 列表要回答的是「哪张表是哪张」，所以只留人自己写的那句备注。
-      const note = String(item.note || '').trim();
+      const note = String(item.note || '').trim() ||
+        (isDefault && preset && sheetList.length === 1 ? '“记一笔”会存到这里。打开表格可查看和编辑记录。' : '');
       return `
       <div class="lib-row${preset ? ' is-preset' : ''}" role="listitem" tabindex="0" data-key="${escapeHtml(key)}">
         <span class="lib-icon">${icon('ic-table')}</span>
@@ -813,13 +879,16 @@ function setupRecordsView() {
           <span class="lib-name">${escapeHtml(item.name)}${preset ? '<i class="lib-badge">预置</i>' : ''}${isDefault ? '<i class="lib-badge is-default">默认</i>' : ''}</span>
           ${note ? `<span class="lib-meta lib-note">${escapeHtml(note)}</span>` : ''}
         </span>
+        <button type="button" class="lib-star" data-star="${escapeHtml(String(item.id))}" aria-pressed="${starred}" aria-label="收藏${escapeHtml(item.name)}" title="${starred ? '取消收藏' : '收藏到侧栏'}">${icon('ic-star')}</button>
         <button type="button" class="lib-more" data-more="${escapeHtml(key)}" aria-label="重命名、备注或删除" title="重命名 / 备注 / 删除">${icon('ic-dots')}</button>
         <span class="lib-chevron">${icon('ic-chevron-right')}</span>
       </div>`;
     });
 
     listEl.innerHTML = rows.join('');
-    if (listCount) listCount.textContent = `${sheetList.length} 张表`;
+    if (listCount) listCount.textContent = term ? `${matches.length} / ${sheetList.length}` : `${sheetList.length} 张表`;
+    const noMatch = document.getElementById('lib-no-match');
+    if (noMatch) noMatch.hidden = !sheetList.length || !!rows.length;
     if (listEmpty) listEmpty.style.display = sheetList.length ? 'none' : '';
   };
 
@@ -830,20 +899,24 @@ function setupRecordsView() {
     detail.style.display = isList ? 'none' : 'flex';
   };
 
-  const openDetail = async key => {
+  const openDetail = async (key, { locate = false } = {}) => {
     const table = sheetList.find(item => `table:${item.id}` === String(key)) || null;
     if (!table) return false;
+    if (locate && mode === 'detail' && current === key && currentView?.form === 'table') return true;
     // 已经在另一张表里：换表前先处理未保存改动（保存 / 不保存 / 取消）。
     // 不在这里问的话，下面先改了页头/currentTable，再被表格页弹窗取消，
     // 就会出现「页头是新表、内容是旧表」。取消返回 true：对调用方来说这次「已处理完」，
     // 别再走 __wrOpenSheet 的退回分支把弹窗问第二遍。
     if (currentTable && String(currentTable.id) !== String(table.id)) {
       const verdict = await askBeforeLeave();
-      if (verdict === 'cancel') return true;
+      if (verdict === 'cancel') return !locate;
       if (verdict === 'discard') await discardSheetEdits();
     }
     current = `table:${table.id}`;
     currentTable = table;
+    const id = String(table.id);
+    recent = [id,...recent.filter(v => v !== id)].slice(0,10);
+    remember('ui.recent_tables', recent);
     lastAppliedForm = null;
 
     if (titleEl) titleEl.textContent = table.name;
@@ -858,6 +931,7 @@ function setupRecordsView() {
     if (viewBar) viewBar.style.display = '';
     if (viewPane) viewPane.style.display = 'none';
     setMode('detail');
+    renderShortcuts();
 
     try {
       // 表格形态只有一套网格（P2.5）：预设表也走 sheetPage 之后，
@@ -867,9 +941,10 @@ function setupRecordsView() {
         if (!sheetReady) { await initSheetPage(); sheetReady = true; }
         await openSheetTab(String(table.id));
       }
-      await openTableView(table);
+      await openTableView(table, locate);
     } catch (error) {
       logToFile('error', `[records-view] 打开表格失败: ${error?.stack || error}`);
+      return false;
     }
     return true;
   };
@@ -1047,7 +1122,7 @@ function setupRecordsView() {
     renderViewChrome();
   };
 
-  const openTableView = async table => {
+  const openTableView = async (table, forceGrid = false) => {
     currentViews = await listViews(table.id);
     // 兜底：理论上迁移和 createSheet 都会建默认视图，但历史库可能被手工改过。
     // 没有视图 = 这张表没有默认读法，宁可当场补一个，也不要让页签是空的。
@@ -1061,7 +1136,7 @@ function setupRecordsView() {
     } catch (error) {
       remembered = null;
     }
-    const target = currentViews.find(view => String(view.id) === String(remembered)) || currentViews[0];
+    const target = currentViews.find(view => forceGrid ? view.form === 'table' : String(view.id) === String(remembered)) || currentViews[0];
     viewData = { tableId: null, fields: [], rows: [] };
     await applyView(target);
   };
@@ -1094,7 +1169,7 @@ function setupRecordsView() {
   const backToList = async () => {
     // 回表库前先问一句：有未保存改动 → 保存 / 不保存 / 取消（库里的行数/下次重开都以库为准）。
     const verdict = await askBeforeLeave();
-    if (verdict === 'cancel') return;
+    if (verdict === 'cancel') return false;
     if (verdict === 'discard') await discardSheetEdits();
     lastAppliedForm = null;
     setMode('list');
@@ -1115,7 +1190,25 @@ function setupRecordsView() {
   newBtn?.addEventListener('click', () => openNewSheet());
   backBtn?.addEventListener('click', () => { backToList(); });
 
+  searchBox?.addEventListener('input', renderLibrary);
+  document.getElementById('lib-clear')?.addEventListener('click', () => {
+    searchBox.value = '';
+    renderLibrary();
+    searchBox.focus();
+  });
+  shortcuts?.addEventListener('click', async event => {
+    const id = event.target.closest('[data-jump]')?.dataset.jump;
+    if (!id) return;
+    // 表格页内部沿用原切表守卫。跨模块先走路由，确保笔记和画布有机会保存。
+    if (!document.getElementById('nav-table')?.classList.contains('active')) {
+      if (await window.__wrRouteTo('nav-table') === false) return;
+    }
+    if (mode === 'detail' && current === 'table:' + id) return;
+    await openDetail('table:' + id);
+  });
   listEl.addEventListener('click', event => {
+    const star = event.target.closest('[data-star]');
+    if (star) return toggleStar(star.dataset.star);
     const more = event.target.closest('.lib-more');
     if (more) {
       event.stopPropagation();
@@ -1327,6 +1420,7 @@ function setupRecordsView() {
     // 所以在重画之前先取一次（一次 settings 查询，代价可以忽略）。
     await refreshDefaultTableId();
     if (mode === 'list') renderLibrary();
+    else renderShortcuts();
 
     // 改名后表头要跟着变：列表重画了，但详情页标题是 openDetail 时写死的那一份。
     if (mode === 'detail' && currentTable) {
@@ -1337,12 +1431,11 @@ function setupRecordsView() {
       }
     }
 
-    const currentId = currentSheetId();
+    const currentId = meta?.createdId ?? currentSheetId();
     // 只有「刚建好」才自动进表：靠 sheetPage 显式给的 meta，而不是猜 currentSheetId
     // 变化 —— 猜的话，「返回列表后改名 / 删表」也会把人拽进上次看的那张表。
     if (meta && meta.autoOpen && currentId != null && current !== `table:${currentId}`) {
-      openDetail(`table:${currentId}`);
-      return;
+      return openDetail(`table:${currentId}`);
     }
     if (mode === 'detail' && String(current).startsWith('table:') &&
         !sheetList.some(item => `table:${item.id}` === current)) {
@@ -1389,9 +1482,8 @@ function setupRecordsView() {
   // 命令面板「新建表格」：先等路由切到表格页（show 是 async 的，固定 setTimeout
   // 在慢机器上会抢在列表读完之前弹窗），再拉起工作表原有的新建弹层
   window.__wrNewSheet = async () => {
-    try { await window.__wrRouteTo?.('nav-table'); } catch (error) { /* 路由失败下面照常试 */ }
-    setMode('list');
-    renderLibrary();
+    // 用户在离开提示中取消后，保留当前表和草稿。
+    if (await window.__wrRouteTo?.('nav-table') === false || mode !== 'list') return;
     openNewSheet();
   };
 

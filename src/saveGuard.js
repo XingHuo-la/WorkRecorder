@@ -8,11 +8,23 @@
 // 的 quit 命令退出，少依赖一个 window 权限，也不会被 ACL 挡住。
 
 import { logToFile } from './logger.js';
+import { escapeHtml } from './htmlUtils.js';
+import { containFocus } from './modalFocus.js';
 
 const sources = new Set();
+const composing = () => [...sources].some(source => source.composing?.());
+
+// 用户保存后立刻离开时，等正在写入的批次结束再决定是否提示。
+async function waitForWrites() {
+  for (const source of sources) {
+    let write;
+    while ((write = source.writing?.())) await write;
+  }
+}
+
 /**
  * 登记一个「可能有未保存改动」的来源。
- * @param {{name?:string, hasPending:()=>boolean, save:()=>Promise<boolean|void>, describe?:()=>string}} source
+ * @param {{name?:string, hasPending:()=>boolean, save:()=>Promise<boolean|void>, describe?:()=>string, composing?:()=>boolean, writing?:()=>Promise|null}} source
  * @returns {() => void} 注销函数
  */
 export function registerDirtySource(source) {
@@ -45,7 +57,8 @@ export async function saveAllPending() {
       console.error('[saveGuard] 保存失败', error);
     }
   }
-  return ok;
+  // 保存等待期间可能又产生新输入，切页前要重新确认。
+  return ok && !hasPendingChanges();
 }
 
 function pendingSummary() {
@@ -79,7 +92,7 @@ function askUnsaved(summary, { leaving = false } = {}) {
     overlay.className = 'custom-modal-overlay';
     overlay.style.zIndex = '12000';
     const lines = summary.length
-      ? summary.map(text => `<div>· ${text}</div>`).join('')
+      ? summary.map(text => `<div>· ${escapeHtml(text)}</div>`).join('')
       : '<div>· 还有改动没有写进数据库</div>';
     const lead = leaving
       ? '下面这些改动还没写进数据库，现在离开就找不回来了：'
@@ -88,13 +101,13 @@ function askUnsaved(summary, { leaving = false } = {}) {
     const saveLabel = leaving ? '保存并继续' : '保存并退出';
 
     overlay.innerHTML = `
-      <div class="custom-modal" style="width:520px;max-width:92vw;">
+      <div class="custom-modal" role="dialog" aria-modal="true" aria-label="有未保存的更改" style="width:520px;max-width:92vw;">
         <h3 style="margin:0 0 10px;color:var(--text-main);font-size:16px;">有未保存的更改</h3>
         <p style="margin:0 0 10px;color:var(--text-main);font-size:13px;line-height:1.8;">
           ${lead}
         </p>
         <div style="background:var(--overlay-light);border-radius:8px;padding:10px 12px;font-size:13px;color:var(--text-main);line-height:1.9;">${lines}</div>
-        <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:18px;border-top:1px dashed var(--border-medium);padding-top:14px;">
+        <div class="save-choices" style="display:flex;justify-content:flex-end;gap:10px;margin-top:18px;border-top:1px dashed var(--border-medium);padding-top:14px;">
           <button type="button" data-act="cancel" class="btn btn-ghost" style="width:auto;padding:8px 16px;margin:0;">取消</button>
           <button type="button" data-act="discard" class="btn btn-ghost" style="width:auto;padding:8px 16px;margin:0;color:#e5484d;">${discardLabel}</button>
           <button type="button" data-act="save" class="btn btn-primary" style="width:auto;padding:8px 20px;margin:0;">${saveLabel}</button>
@@ -105,16 +118,11 @@ function askUnsaved(summary, { leaving = false } = {}) {
     const finish = choice => {
       if (done) return;
       done = true;
-      document.removeEventListener('keydown', onKey, true);
       overlay.remove();
+      release(choice === 'cancel');
       resolve(choice);
     };
-    const onKey = event => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      event.stopPropagation();
-      finish('cancel');
-    };
+    const release = containFocus(overlay, () => finish('cancel'));
 
     overlay.addEventListener('click', event => {
       if (event.target === overlay) { finish('cancel'); return; }
@@ -122,7 +130,6 @@ function askUnsaved(summary, { leaving = false } = {}) {
       if (act) finish(act);
     });
 
-    document.addEventListener('keydown', onKey, true);
     document.body.appendChild(overlay);
     overlay.querySelector('[data-act="save"]')?.focus();
   });
@@ -140,6 +147,8 @@ function askUnsaved(summary, { leaving = false } = {}) {
  * @returns {Promise<'proceed' | 'discard' | 'cancel'>}
  */
 export async function askBeforeLeave() {
+  await waitForWrites();
+  if (composing()) return 'cancel';
   if (!hasPendingChanges()) return 'proceed';
   const choice = await askUnsaved(pendingSummary(), { leaving: true });
   if (choice === 'cancel') return 'cancel';
@@ -159,9 +168,11 @@ export function installSaveGuard() {
     const mod = event.ctrlKey || event.metaKey;
     if (!mod || event.altKey || event.shiftKey) return;
     if (String(event.key).toLowerCase() !== 's') return;
+    if (event.target?.id === 'quick-capture-input') return; // 快速记录自己处理，避免误保存背后的表格。
     // 一律吃掉：WebView 默认会弹「保存网页」，那不是用户要的
     event.preventDefault();
     event.stopPropagation();
+    if (event.isComposing || event.keyCode === 229) return;
     saveAllPending().catch(error => console.error('[saveGuard] Ctrl+S 失败', error));
   };
   document.addEventListener('keydown', onKey, true);
@@ -175,20 +186,21 @@ export function installSaveGuard() {
   const unlistenPromise = win.onCloseRequested(async event => {
     // 无论走哪条路都先拦下：要不要真退由用户选
     event.preventDefault();
-    if (closing) return;
+    if (closing || composing()) return;
+    closing = true;
+    await waitForWrites();
+    if (composing()) { closing = false; return; }
     if (!hasPendingChanges()) {
-      closing = true;
       await quitApp().catch(() => { closing = false; });
       return;
     }
     const choice = await askUnsaved(pendingSummary());
-    if (choice === 'cancel') return;
+    if (choice === 'cancel') { closing = false; return; }
     if (choice === 'save') {
       const ok = await saveAllPending();
       // 保存失败就别退：退出会把没写进去的改动一起带走
-      if (!ok) return;
+      if (!ok) { closing = false; return; }
     }
-    closing = true;
     await quitApp().catch(() => { closing = false; });
   });
 

@@ -1,7 +1,8 @@
 [
   {
     "id": "dark",
-    "name": "🌙 标准深色",
+    "appearance": { "buttons": { "finish": "raised", "radius": 8, "gap": 8 } },
+    "name": "标准深色",
     "isDark": true,
     "colors": {
       "color-primary": "#60a5fa", "color-primary-rgb": "96, 165, 250", "color-primary-dark": "#2b5c8f",
@@ -32,7 +33,8 @@
   },
   {
     "id": "light",
-    "name": "☀️ 纯净浅色",
+    "appearance": { "buttons": { "finish": "flat", "radius": 6, "size": "small", "gap": 5 } },
+    "name": "纯净浅色",
     "isDark": false,
     "colors": {
       "color-primary": "#3b82f6", "color-primary-rgb": "59, 130, 246", "color-primary-dark": "#1d4ed8",
@@ -63,7 +65,8 @@
   },
   {
     "id": "sakura",
-    "name": "🌸 樱花落雪",
+    "appearance": { "buttons": { "finish": "satin", "radius": 22, "gap": 9 } },
+    "name": "樱花落雪",
     "isDark": false,
     "colors": {
       "color-primary": "#f472b6", "color-primary-rgb": "244, 114, 182", "color-primary-dark": "#be185d",
@@ -94,10 +97,11 @@
   },
   {
     "id": "lavender-calendar",
+    "appearance": { "buttons": { "finish": "satin", "gap": 8 } },
     "name": "紫雾日程",
     "isDark": false,
     "colors": {
-      "color-primary": "#8773c1", "color-primary-rgb": "135, 115, 193", "color-primary-dark": "#755eb5",
+      "color-primary": "#6f56bd", "color-primary-rgb": "111, 86, 189", "color-primary-dark": "#563dae",
       "color-success": "#5eb7a7", "color-success-rgb": "94, 183, 167",
       "color-danger": "#d16f86", "color-danger-rgb": "209, 111, 134",
       "color-warning": "#d8a84e", "color-warning-rgb": "216, 168, 78",
@@ -125,12 +129,13 @@
   },
   {
     "id": "aurora",
-    "name": "🌌 极光深海",
+    "appearance": { "texture": "aurora", "radius": 14, "buttons": { "finish": "raised", "radius": 16, "gap": 9 } },
+    "name": "极光深海",
     "isDark": true,
     "colors": {
       "color-primary": "#5eead4", "color-primary-rgb": "94, 234, 212", "color-primary-dark": "#14b8a6",
-      "color-success": "#3f6266", "color-success-rgb": "63, 98, 102",
-      "color-danger": "#0f766e", "color-danger-rgb": "15, 118, 110",
+      "color-success": "#52dfb1", "color-success-rgb": "82, 223, 177",
+      "color-danger": "#ff8896", "color-danger-rgb": "255, 136, 150",
       "color-warning": "#2dd4bf", "color-warning-rgb": "45, 212, 191",
       "bg-body": "#082f49", "bg-sidebar": "rgba(8, 47, 73, 0.6)", "bg-panel": "rgba(12, 74, 110, 0.4)",
       "bg-card": "rgba(8, 47, 73, 0.45)", "bg-input": "rgba(22, 78, 99, 0.5)", "bg-elevated": "#082f49",
@@ -149,9 +154,62 @@
       "pill-orange": "rgba(251, 200, 160, 0.15)", "pill-orange-ink": "#FBC8A0"
     },
     "background": {
-      "image-url": "/assets/themes/aurora-bg.jpg",
+      "image-url": "none",
       "overlay-color": "rgba(8, 47, 73, 0.65)",
       "global-blur": "2px"
     }
+  },
+  {
+    "id": "grove",
+    "name": "林间晨光",
+    "isDark": false,
+    "colors": {
+      "color-primary": "#26755c", "color-primary-dark": "#185c4b",
+      "bg-body": "#f1f5ef", "bg-sidebar": "#e7efe6", "bg-panel": "#f9fbf7",
+      "bg-card": "#ffffff", "bg-input": "#fcfefa", "bg-elevated": "#ffffff",
+      "text-main": "#233d33", "text-secondary": "#486356", "text-muted": "#60766c",
+      "border-light": "#dbe5dd", "border-medium": "#b8cdc0",
+      "overlay-light": "#edf3ec", "overlay-hover": "#e1efe5"
+    },
+    "appearance": { "radius": 10, "buttons": { "finish": "flat", "size": "large", "gap": 8 } },
+    "background": { "image-url": "none", "overlay-color": "transparent", "global-blur": "0px" }
+  },
+  {
+    "id": "ink-press",
+    "name": "赤墨画报",
+    "isDark": false,
+    "colors": {
+      "color-primary": "#cc1d2b", "color-primary-dark": "#a91621",
+      "color-success": "#246449", "color-warning": "#9b5019", "color-danger": "#a41522",
+      "text-main": "#211b15", "text-secondary": "#43392e", "text-muted": "#6f6458",
+      "bg-body": "#efe9da", "bg-card": "#fcf6eb", "bg-elevated": "#fcf6eb", "bg-panel": "#fbf5e9",
+      "bg-input": "#fffaf0", "panel-bg": "#fcf6eb", "nav-bg": "#fbf5ea", "nav-text": "#201a15",
+      "nav-muted": "#61564b", "grid-head": "#e9e1cf", "grid-line": "#b9ad99",
+      "note-bg": "#fcf6eb", "board-card": "#fcf6eb", "canvas-bg": "#efe9da",
+      "border-light": "#c7bdac", "border-medium": "#62594e",
+      "overlay-light": "#efe8d9", "overlay-hover": "#e8deca",
+      "pill-yellow": "#fbe6ad", "pill-yellow-ink": "#583906",
+      "pill-green": "#d5e7d4", "pill-green-ink": "#1b4737",
+      "pill-blue": "#d6e4ee", "pill-blue-ink": "#1c3855",
+      "pill-pink": "#ffd8da", "pill-pink-ink": "#941626"
+    },
+    "appearance": {
+      "frame": "press", "radius": 0, "font": "yahei",
+      "buttons": { "finish": "press", "size": "normal", "gap": 9, "radius": 0,
+        "groups": {
+          "library": { "order": ["search","create","capture"] },
+          "sheet": { "items": {
+            "fields": {"tone":"surface","size":"small"}, "filter": {"tone":"surface","size":"small"},
+            "sort": {"tone":"surface","size":"small"}, "save": {"tone":"surface"}, "add": {"tone":"accent"}
+          }},
+          "navigation": { "items": {
+            "table": {"size":"large"}, "boards": {"size":"large"}, "canvas": {"size":"large"}, "notes": {"size":"large"}
+          }},
+          "noteList": { "items": { "add": {"tone":"accent"} } },
+          "quick": { "items": { "todo":{"tone":"surface"}, "note":{"tone":"surface"}, "log":{"tone":"surface"} } }
+        }
+      }
+    },
+    "background": { "image-url": "none", "overlay-color": "transparent", "global-blur": "0px" }
   }
 ]

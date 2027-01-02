@@ -200,7 +200,7 @@ async function searchSheetRows(keyword) {
       type: 'sheet',
       id: row.id,
       sheetId: row.sheet_id,
-      title: `${row.sheet_name || '表格'} · 第 ${row.id} 行`,
+      title: `${row.sheet_name || '表格'} · 记录 #${row.id}`,
       snippet: snippet || '空行',
       detail: flat,
       tag: row.sheet_name || '',
@@ -309,8 +309,10 @@ export function initSearchModule() {
     const relPath = item.dataset.noteRel;
     if (!relPath) return;
 
-    document.getElementById('nav-notes')?.click();
     try {
+      if (window.__wrRouteTo) {
+        if (await window.__wrRouteTo('nav-notes') === false) return;
+      } else document.getElementById('nav-notes')?.click();
       const { openNote } = await import('./notesEditor.js');
       await openNote(relPath);
     } catch (error) {

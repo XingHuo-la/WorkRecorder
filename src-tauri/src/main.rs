@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod notes_fs;
+mod theme_pack;
 
 use tauri::Manager;
 use serde_json::{json, Value};
@@ -1617,6 +1618,8 @@ fn main() {
             load_data, save_data, get_current_path, get_current_db_path, open_db_folder, backup_database, check_path, apply_new_path, db_query, db_execute,
             quit_app,
             read_asset_text,
+            theme_pack::export_theme_pack,
+            theme_pack::unpack_theme,
             save_sheet_asset,
             save_sheet_asset_from_path,
             download_sheet_asset,

@@ -1017,7 +1017,14 @@ function bindEvents() {
   });
 
   // 快捷键：Ctrl+S 保存，Ctrl+N 新建
+  els.titleInput?.addEventListener('keydown', event => {
+    if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return;
+    if (!els.source?.getClientRects().length) return;
+    event.preventDefault();
+    els.source.focus();
+  });
   els.source?.addEventListener('keydown', event => {
+    if (event.isComposing || event.keyCode === 229) return;
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
       event.preventDefault();
       saveCurrentNote();

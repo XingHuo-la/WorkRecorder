@@ -1,11 +1,11 @@
 {
   "name": "work_recorder",
   "private": true,
-  "version": "1.1.14",
+  "version": "1.1.15",
   "type": "module",
   "scripts": {
     "tauri": "tauri",
-    "test:js": "node tests/sheetTable.test.mjs && node tests/recordTree.test.mjs && node tests/recordStore.test.mjs && node tests/notesStore.test.mjs && node tests/gridCore.test.mjs && node tests/undoCore.test.mjs && node tests/fieldTypes.test.mjs && node tests/clipboardTable.test.mjs && node tests/clipboardImport.test.mjs && node tests/pasteMap.test.mjs && node tests/presetCustom.test.mjs && node tests/relationField.test.mjs && node tests/navigation.test.mjs && node tests/fieldCheck.test.mjs && node tests/dateValue.test.mjs && node tests/stampValue.test.mjs && node tests/createdAtColumn.test.mjs && node tests/presetOrder.test.mjs && node tests/cardLayout.test.mjs && node tests/cardKeys.test.mjs && node tests/pendingEdits.test.mjs"
+    "test:js": "node tests/sheetTable.test.mjs && node tests/recordTree.test.mjs && node tests/recordStore.test.mjs && node tests/notesStore.test.mjs && node tests/gridCore.test.mjs && node tests/undoCore.test.mjs && node tests/fieldTypes.test.mjs && node tests/clipboardTable.test.mjs && node tests/clipboardImport.test.mjs && node tests/pasteMap.test.mjs && node tests/presetCustom.test.mjs && node tests/relationField.test.mjs && node tests/navigation.test.mjs && node tests/fieldCheck.test.mjs && node tests/dateValue.test.mjs && node tests/stampValue.test.mjs && node tests/createdAtColumn.test.mjs && node tests/presetOrder.test.mjs && node tests/cardLayout.test.mjs && node tests/cardKeys.test.mjs && node tests/pendingEdits.test.mjs && node tests/theme.test.mjs && node tests/saveSafety.test.mjs"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2"

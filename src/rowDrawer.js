@@ -476,6 +476,18 @@ export function openRowDrawer(opts = {}) {
     holder.innerHTML = undoControlsHtml({ compact: true });
     headEl.insertBefore(holder, closeBtn);
     mountUndoControls(holder);
+    // 只改外壳尺寸，不重建抽屉或编辑器，保留未提交的内容、撤销栈和关联返回路径。
+    const size = document.createElement('select');
+    size.className = 'rd-window-size';
+    size.setAttribute('aria-label','记录详情显示方式');
+    size.innerHTML = '<option value="side">侧边</option><option value="center">居中</option><option value="full">全页</option>';
+    try { size.value = localStorage.getItem('wr.drawerMode') || 'side'; } catch { /* 保持默认 */ }
+    drawer.dataset.drawerSize = size.value;
+    size.onchange = () => {
+      drawer.dataset.drawerSize = size.value;
+      try { localStorage.setItem('wr.drawerMode',size.value); } catch { /* 保持本次选择 */ }
+    };
+    headEl.insertBefore(size, holder);
   }
 
   // 卡片里的键盘：走格 / Enter 改 / 直接敲字覆盖 / Delete 清空（与表格同语义）

@@ -10,6 +10,7 @@
 
 import { escapeHtml } from './htmlUtils.js';
 import { searchAll } from './search.js';
+import { containFocus } from './modalFocus.js';
 
 const MAX_PER_GROUP = 8;
 const DEBOUNCE_MS = 140;
@@ -21,7 +22,7 @@ const ACTIONS = [
   {
     id: 'new-record',
     label: '记一笔',
-    hint: '打开捕获浮层',
+    hint: '快速记录到默认表格 · Ctrl+Shift+Space',
     run: () => window.__wrOpenCapture?.(),
   },
   {
@@ -60,6 +61,12 @@ const ACTIONS = [
     hint: '主题 · 分类 · 数据',
     run: () => window.__wrRouteTo?.('nav-settings'),
   },
+  {
+    id: 'theme-studio',
+    label: '外观与主题',
+    hint: '预览、导入或导出主题',
+    run: () => document.getElementById('theme-shortcut')?.click(),
+  },
 ];
 
 const KIND_LABEL = { log: '流水', todo: '待办', note: '笔记', sheet: '表格' };
@@ -77,6 +84,8 @@ let cursor = 0;
 // 竞态序号：慢请求回来时如果用户已经又改了输入，结果直接丢弃。
 let seq = 0;
 let timer = null;
+let composing = false;
+let releaseFocus = null;
 
 function formatWhen(value) {
   const text = String(value || '').trim();
@@ -172,27 +181,22 @@ function move(delta) {
 
 // 打开一条记录：优先用工作台那套详情弹层，保持「点开看到的内容」和别处一致。
 // 弹层没挂上（初始化顺序问题）就退回记录页，不让点击变成无反应。
-function openRecord(record, type) {
+async function openRecord(record, type) {
   if (type === 'note' && record.relPath) {
-    window.__wrRouteTo?.('nav-notes');
-    import('./notesEditor.js')
-      .then(module => module.openNote(record.relPath))
-      .catch(error => console.warn('打开笔记失败', error));
-    return;
+    if (await window.__wrRouteTo?.('nav-notes') === false) return;
+    const { openNote } = await import('./notesEditor.js');
+    return openNote(record.relPath);
   }
 
   if (type === 'sheet') {
     // 表格行：先回到表格页，再把那张表打开并定位到那一行。
     // 以前只做到「回到表格页」—— 用户还得自己在 tab 条上找表、在几百行里找那一条，
     // 搜出来的结果等于只给了一半。
-    window.__wrRouteTo?.('nav-table');
     const locate = window.__wrLocateRow;
     if (typeof locate === 'function' && record.sheetId != null) {
-      Promise.resolve(locate(record.sheetId, record.id)).catch(error =>
-        console.warn('定位表格行失败', error)
-      );
+      return locate(record.sheetId, record.id);
     }
-    return;
+    return window.__wrRouteTo?.('nav-table');
   }
 
   const reader = window.__wrOpenRecordReader;
@@ -215,20 +219,15 @@ function openRecord(record, type) {
   });
 }
 
-function run(item) {
+async function run(item) {
   if (!item) return;
-  if (item.kind === 'action') {
-    close();
-    try {
-      item.action.run();
-    } catch (error) {
-      console.warn('命令执行失败', error);
-    }
-    return;
-  }
-
   close();
-  openRecord(item.record, item.type);
+  try {
+    if (item.kind === 'action') await item.action.run();
+    else await openRecord(item.record, item.type);
+  } catch (error) {
+    console.warn('命令执行失败', error);
+  }
 }
 
 async function doSearch(keyword) {
@@ -247,20 +246,25 @@ async function doSearch(keyword) {
 }
 
 function openPalette() {
-  if (!overlay || !input) return;
+  if (!overlay || !input || isOpen) return;
+  releaseFocus = containFocus(overlay, close, true);
   isOpen = true;
   overlay.hidden = false;
   document.body.classList.add('cmdk-open');
   input.value = '';
   seq += 1;
   renderIdle();
-  requestAnimationFrame(() => input.focus());
+  requestAnimationFrame(() => { if (isOpen) input.focus(); });
 }
 
 function close() {
   if (!overlay) return;
   isOpen = false;
+  composing = false;
+  seq += 1;
   overlay.hidden = true;
+  releaseFocus?.();
+  releaseFocus = null;
   document.body.classList.remove('cmdk-open');
   clearTimeout(timer);
 }
@@ -288,20 +292,36 @@ export function initCommandPalette() {
     run(items[index]);
   });
 
-  input.addEventListener('input', () => {
+  function scheduleSearch() {
     const keyword = input.value.trim();
     clearTimeout(timer);
+    // 在延时查询开始前就作废上一批结果，避免回车执行旧的首项命令。
+    seq += 1;
+    items = [];
+    cursor = 0;
+    listEl.textContent = '';
+    if (metaEl) metaEl.textContent = composing ? '输入中…' : '搜索中…';
+    if (composing || !isOpen) return;
     if (!keyword) {
-      seq += 1;
       renderIdle();
       return;
     }
     timer = setTimeout(() => doSearch(keyword), DEBOUNCE_MS);
+  }
+  input.addEventListener('compositionstart', () => {
+    composing = true;
+    scheduleSearch();
   });
+  input.addEventListener('compositionend', () => {
+    composing = false;
+    scheduleSearch();
+  });
+  input.addEventListener('input', scheduleSearch);
 
   // 全局快捷键：Ctrl+K 开关面板。放在 document 上是因为它必须
   // 在任意页面、任意焦点位置都能用 —— 这就是它取代搜索页的理由。
   document.addEventListener('keydown', event => {
+    if (composing || event.isComposing || event.keyCode === 229) return;
     const isToggle = (event.ctrlKey || event.metaKey) && !event.shiftKey
       && (event.key === 'k' || event.key === 'K');
 
@@ -324,6 +344,7 @@ export function initCommandPalette() {
       event.preventDefault();
       move(-1);
     } else if (event.key === 'Enter') {
+      if (event.target.closest?.('button')) return;
       event.preventDefault();
       run(items[cursor]);
     }

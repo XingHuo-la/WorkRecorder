@@ -94,7 +94,7 @@ function showQuickToast(message, tone = 'success') {
   }, 2200);
 }
 
-// 最近一次保存落到了哪张表（普通表才记名字，预置表保持原来的提示文案）。
+// 最近一次快速记录落到的表名，方便回到表库找到它。
 // 用模块级变量而不是改一长串返回值：调用方只关心 Boolean(saved)。
 let quickSaveTarget = '';
 
@@ -115,15 +115,14 @@ async function insertQuickLog(content, title, meta, { status, recordType }) {
   // 没有任何表能读到的记录 —— 那才是真正的数据蒸发。
   if (!table) return null;
 
+  quickSaveTarget = table.name || '';
   if (table.kind === 'preset') {
-    quickSaveTarget = '';
     return dbExecute(
       "INSERT INTO logs (date, time, text, tag, sub_tag, detail, remark, linked_todo, deadline, is_overdue, status, record_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       [meta.dateStr, meta.timeStr, title, meta.tag, meta.subTag, content, "", "", meta.deadline, meta.isOverdue, status, recordType]
     );
   }
 
-  quickSaveTarget = table.name || '';
   return insertCaptureRow(table, { title, body: content });
 }
 
@@ -1288,7 +1287,8 @@ export async function saveQuickRecord(inputEl) {
   if (!input) return;
   if (quickCaptureBusy) return;
 
-  const content = input.value.trim();
+  const submitted = input.value;
+  const content = submitted.trim();
   if (!content) {
     showQuickToast('先写点内容再保存', 'warning');
     input.focus();
@@ -1325,13 +1325,19 @@ export async function saveQuickRecord(inputEl) {
     }
 
     await createFollowUpTodo(content, meta);
-    clearQuickInputs(input);
-    await refreshAfterQuickSave();
-    // 落点是普通表时要说清去了哪儿：那条路不进「待整理」，
-    // 提示里还写「已保存到待整理」就是骗人（待整理列表里根本找不到它）。
+    // 等待写入时仍可打字，只清除已经保存的那一版。
+    if (input.value === submitted) clearQuickInputs(input);
+    const target = quickSaveTarget;
+    try {
+      await refreshAfterQuickSave();
+    } catch (error) {
+      console.warn('记录已保存，刷新失败', error);
+      showQuickToast('已保存，请重新打开表格查看', 'warning');
+      return;
+    }
     showQuickToast(
-      quickSaveTarget
-        ? `已记到「${quickSaveTarget}」`
+      target
+        ? `已记到「${target}」`
         : meta.recordType === 'quick' ? '已保存到待整理' : '已保存'
     );
   } catch (error) {
@@ -1414,7 +1420,7 @@ export function initQuickCapture() {
     resizeInput();
     if (value.trim()) {
       localStorage.setItem(QUICK_DRAFT_KEY, value);
-      if (draftStatus) draftStatus.textContent = '草稿已保存';
+      if (draftStatus) draftStatus.textContent = '已暂存草稿';
     } else {
       localStorage.removeItem(QUICK_DRAFT_KEY);
       if (draftStatus) draftStatus.textContent = '';
@@ -1433,8 +1439,12 @@ export function initQuickCapture() {
   input.addEventListener('compositionstart', () => { isComposing = true; });
   input.addEventListener('compositionend', () => { isComposing = false; });
   input.addEventListener('keydown', async (event) => {
-    if (isComposing || event.isComposing) return;
-    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+    const saveKey = event.key.toLowerCase() === 's' && !event.altKey && !event.shiftKey;
+    if ((saveKey || event.key === 'Enter') && (event.ctrlKey || event.metaKey)) {
+      if (isComposing || event.isComposing || event.keyCode === 229) {
+        if (saveKey) event.preventDefault();
+        return;
+      }
       event.preventDefault();
       await saveQuickRecord(input);
     }

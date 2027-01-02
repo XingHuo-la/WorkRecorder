@@ -1,7 +1,10 @@
 import { appData, loadData, dbExecute, dbQuery } from './data.js'; 
-import { escapeHtml, escapeInlineJsString } from './htmlUtils.js';
+import { escapeHtml } from './htmlUtils.js';
 import { logToFile } from './logger.js';
 import { setAutoRowMax, getAutoRowMax, describeAutoRowMax, AUTO_ROW_MAX_DEFAULT, AUTO_ROW_MAX_MIN, AUTO_ROW_MAX_MAX } from './rowMetrics.js';
+import { applyTheme, setBases, fallbackId } from './appearance/theme.js';
+import { initThemeStudio } from './appearance/studio.js';
+export { applyTheme };
 const check = window.__TAURI__.updater?.check;
 const relaunch = window.__TAURI__.process?.relaunch;
 const { invoke } = window.__TAURI__.core || window.__TAURI__;
@@ -29,311 +32,44 @@ function describeUpdateError(error) {
 }
 
 let showAllInactive = false;
-// ==========================================
-// 🛠️ 核心引擎：注入色彩与背景到 DOM
-// ==========================================
-export function applyTheme(themeObj) {
-  if (!themeObj) return;
-  const rootStyle = document.documentElement.style;
-  const colors = themeObj.colors || {};
-
-  if (themeObj.colors) {
-    Object.entries(colors).forEach(([variable, val]) => {
-      rootStyle.setProperty(`--${variable}`, val);
-    });
-  }
-
-  // Keep the newer design tokens in sync with legacy/custom theme JSON files.
-  const aliases = {
-    'color-text': 'text-main',
-    'color-text-secondary': 'text-secondary',
-    'color-text-muted': 'text-muted',
-    'color-bg': 'bg-body',
-    'color-surface': 'bg-card',
-    'color-surface-soft': 'overlay-light',
-    'color-surface-hover': 'overlay-hover',
-    'color-border': 'border-light',
-    'color-border-strong': 'border-medium',
-    'color-focus': 'color-primary',
-    'color-primary-hover': 'color-primary-dark',
-    'color-primary-active': 'color-primary-dark'
-  };
-  Object.entries(aliases).forEach(([modern, legacy]) => {
-    const value = colors[modern] || colors[legacy];
-    if (value) rootStyle.setProperty(`--${modern}`, value);
-  });
-  if (!colors['color-primary-soft'] && colors['color-primary-rgb']) {
-    rootStyle.setProperty('--color-primary-soft', `rgba(${colors['color-primary-rgb']}, 0.10)`);
-  }
-  if (!colors['color-success-soft'] && colors['color-success-rgb']) {
-    rootStyle.setProperty('--color-success-soft', `rgba(${colors['color-success-rgb']}, 0.10)`);
-  }
-  if (!colors['color-warning-soft'] && colors['color-warning-rgb']) {
-    rootStyle.setProperty('--color-warning-soft', `rgba(${colors['color-warning-rgb']}, 0.10)`);
-  }
-  if (!colors['color-danger-soft'] && colors['color-danger-rgb']) {
-    rootStyle.setProperty('--color-danger-soft', `rgba(${colors['color-danger-rgb']}, 0.10)`);
-  }
-  const gameTokenFallbacks = {
-    'game-table': `color-mix(in srgb, ${colors['color-primary'] || 'var(--color-primary)'} 48%, ${colors['text-main'] || 'var(--text-main)'})`,
-    'game-table-deep': `color-mix(in srgb, ${colors['color-primary'] || 'var(--color-primary)'} 28%, ${colors['text-main'] || 'var(--text-main)'})`,
-    'game-card': colors['bg-elevated'] || colors['bg-card'] || 'var(--bg-elevated)',
-    'game-card-border': colors['border-medium'] || 'var(--border-medium)',
-    'game-card-red': colors['color-danger'] || 'var(--color-danger)',
-    'game-card-black': colors['text-main'] || 'var(--text-main)',
-    'game-card-accent': colors['color-warning'] || 'var(--color-warning)'
-  };
-  Object.entries(gameTokenFallbacks).forEach(([token, fallback]) => {
-    rootStyle.setProperty(`--${token}`, colors[token] || fallback);
-  });
-  rootStyle.setProperty('--sidebar-text', colors['sidebar-text'] || colors['text-main'] || 'var(--text-main)');
-  rootStyle.setProperty('--sidebar-text-muted', colors['sidebar-text-muted'] || colors['text-muted'] || 'var(--text-muted)');
-
-  if (themeObj.background) {
-    const rawUrl = themeObj.background["image-url"] || "none";
-    const finalUrl = (rawUrl !== "none" && !rawUrl.startsWith("url(")) ? `url('${rawUrl}')` : rawUrl;
-    rootStyle.setProperty('--bg-image-url', finalUrl);
-    rootStyle.setProperty('--bg-overlay-color', themeObj.background["overlay-color"] || "transparent");
-    rootStyle.setProperty('--bg-global-blur', themeObj.background["global-blur"] || "0px");
-  }
-
-  rootStyle.colorScheme = themeObj.isDark ? 'dark' : 'light';
-}
-
-// ==========================================
-// 🛠️ 核心引擎：从打包的本地 JSON 异步读取并同步到数据库
-// ==========================================
 export async function applySavedThemeFromDB() {
-    // 1. 初始化 SQLite 的 themes 主题表 (保持原样)
-    await dbExecute(`CREATE TABLE IF NOT EXISTS themes (
-        id TEXT PRIMARY KEY,
-        name TEXT,
-        is_builtin BOOLEAN,
-        theme_data TEXT
-    )`);
-    
-    try {
-        // 2. 读取随应用打包的内置主题配置。
-        //
-        // 这里不能用 fetch('./themes.json')：Tauri 2 在自定义协议下
-        // 对相对路径 fetch 的行为不可靠，实测会永久挂起且不报错，
-        // 从而把整个应用初始化卡死。改由后端读取内嵌资源。
-        const raw = await invoke('read_asset_text', { name: 'themes.json' });
-        const builtinThemes = JSON.parse(raw);
-        
-        // 3. 将最新的系统默认主题安全地同步进 SQLite themes 表中
-        for (const t of builtinThemes) {
-            await dbExecute(
-                "INSERT OR REPLACE INTO themes (id, name, is_builtin, theme_data) VALUES (?, ?, ?, ?)", 
-                [t.id, t.name, true, JSON.stringify({ isDark: t.isDark, colors: t.colors, background: t.background })]
-            );
-        }
-    } catch (fetchErr) {
-        console.error("⚠️ 读取系统内置 themes.json 失败:", fetchErr);
+  await dbExecute(`CREATE TABLE IF NOT EXISTS themes (
+    id TEXT PRIMARY KEY, name TEXT, is_builtin BOOLEAN, theme_data TEXT
+  )`);
+  let builtins = [];
+  try {
+    // Tauri 自定义协议下从打包资源读取，保留用户已安装的主题。
+    builtins = JSON.parse(await invoke('read_asset_text', { name: 'themes.json' }));
+    setBases(builtins);
+    for (const { id, name, ...theme } of builtins) {
+      await dbExecute(
+        `INSERT INTO themes (id, name, is_builtin, theme_data) VALUES (?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET name=excluded.name, theme_data=excluded.theme_data
+         WHERE themes.is_builtin IN (1,'true')`, [id, name, 1, JSON.stringify(theme)]);
     }
-
-    // 4. 读取用户保存在 settings 里的激活主题 ID 并渲染应用 (保持原样)
-    const savedThemeKey = (appData.settings && appData.settings.theme) || 'lavender-calendar';
-    const row = await dbQuery("SELECT theme_data FROM themes WHERE id=?", [savedThemeKey]);
-    if (row && row.length > 0) {
-        applyTheme(JSON.parse(row[0].theme_data));
-    }
+  } catch (error) {
+    logToFile('error', '读取内置主题失败 ' + error);
+    const cached = await dbQuery("SELECT id, theme_data FROM themes WHERE id IN ('dark','light')");
+    setBases(cached.flatMap(t => {
+      try { return [{ id:t.id, ...JSON.parse(t.theme_data) }]; } catch { return []; }
+    }));
+  }
+  const id = appData.settings?.theme || fallbackId;
+  const rows = await dbQuery('SELECT theme_data FROM themes WHERE id=?', [id]);
+  const fallback = builtins.find(t => t.id === fallbackId);
+  try {
+    applyTheme(rows[0] ? JSON.parse(rows[0].theme_data) : fallback);
+  } catch (error) {
+    logToFile('warn', '主题加载失败，已恢复默认外观 ' + error);
+    applyTheme(fallback);
+  }
 }
 
 export function initSettingsModule() {
   if (!appData.settings) appData.settings = {};
   if (!appData.settings.active_tags) appData.settings.active_tags = [...appData.tags]; 
 
-  // ==========================================
-  // 🎨 全新主题与管理中心 (左右并列布局)
-  // ==========================================
-  
-  // 渲染外部当前显示的主题名称
-  window.renderCurrentThemeName = async () => {
-      const currentId = appData.settings.theme || 'lavender-calendar';
-      const row = await dbQuery("SELECT name FROM themes WHERE id=?", [currentId]);
-      const nameEl = document.getElementById('current-theme-name');
-      if (nameEl) {
-          // themes 表里 name 可能为空（自定义主题从主题编辑器存进来时只写了 colors），
-          // 那时 row[0].name 是 null，直接插值会在设置页印出 "undefined"。
-          const label = (row && row.length > 0) ? row[0].name : '';
-          nameEl.innerText = (label && String(label).trim()) ? String(label) : "🌙 标准深色";
-      }
-  };
-  window.renderCurrentThemeName();
-
-  // 呼出左右分栏的主题库面板
-  document.getElementById('theme-manage-btn').onclick = async () => {
-      let tempThemeObj = { colors: {}, background: {"image-url": "none", "overlay-color": "rgba(10, 15, 25, 0.65)", "global-blur": "0px"} };
-      
-      // 加载右侧的主题列表
-      const loadAllThemesList = async (listContainer) => {
-          const allThemes = await dbQuery("SELECT id, name, is_builtin FROM themes ORDER BY is_builtin DESC, id ASC");
-          listContainer.innerHTML = '';
-          const currentId = appData.settings.theme || 'lavender-calendar';
-
-          allThemes.forEach(t => {
-              const isBuiltin = t.is_builtin === 1 || t.is_builtin === 'true' || t.is_builtin === true;
-              const isActive = t.id === currentId;
-              const safeId = escapeInlineJsString(t.id);
-              const safeName = escapeHtml(t.name);
-              
-              const activeBadge = isActive ? `<span style="font-size:12px; background:var(--color-success); color:#fff; padding:2px 6px; border-radius:4px; margin-left:8px;">当前使用</span>` : '';
-              const delBtn = !isBuiltin ? `<button class="icon-btn danger" style="margin:0; padding:4px 8px; font-size:12px;" onclick="event.stopPropagation(); window.deleteCustomTheme('${safeId}')">🗑️ 删除</button>` : '';
-              
-              const cardStyle = isActive ? `border: 1px solid var(--color-primary); background: rgba(var(--color-primary-rgb), 0.05);` : `border: 1px solid var(--border-light); background: var(--overlay-light); cursor:pointer;`;
-
-              listContainer.innerHTML += `
-                  <div class="theme-list-item" style="display:flex; justify-content:space-between; align-items:center; padding:12px 15px; border-radius:8px; margin-bottom:10px; transition:all 0.2s; ${cardStyle}" onclick="window.applySelectedTheme('${safeId}')">
-                      <div style="display:flex; align-items:center;">
-                          <span style="font-size:14px; color:var(--text-main); font-weight:bold;">${isBuiltin ? '📦' : '🎨'} ${safeName}</span>
-                          ${activeBadge}
-                      </div>
-                      <div>
-                          ${!isActive ? `<span style="font-size: 12px; color: var(--text-muted); margin-right: 10px;">点击应用</span>` : ''}
-                          ${delBtn}
-                      </div>
-                  </div>
-              `;
-          });
-      };
-
-      // 切换主题逻辑
-      window.applySelectedTheme = async (id) => {
-          appData.settings.theme = id;
-          await dbExecute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", ["theme", id]);
-          const row = await dbQuery("SELECT theme_data FROM themes WHERE id=?", [id]);
-          if (row && row.length > 0) applyTheme(JSON.parse(row[0].theme_data));
-          
-          await loadAllThemesList(document.getElementById('m-all-themes-list'));
-          await window.renderCurrentThemeName();
-      };
-
-      // 删除主题逻辑
-      window.deleteCustomTheme = async (id) => {
-          if(!confirm("确定要删除这个自定义主题吗？")) return;
-          await dbExecute("DELETE FROM themes WHERE id=?", [id]);
-          if (appData.settings.theme === id) await window.applySelectedTheme('dark'); // 删了当前使用的就退回深色
-          else await loadAllThemesList(document.getElementById('m-all-themes-list'));
-      };
-
-      window.showModal("工作台视觉与主题", `
-          <style>
-              .theme-list-item:hover { border-color: var(--color-primary) !important; background: rgba(var(--color-primary-rgb), 0.08) !important; }
-          </style>
-          
-          <div style="display: flex; gap: 30px;">
-              <div style="flex: 1; padding-right: 30px; border-right: 1px dashed var(--border-medium);">
-                  <div style="font-size: 16px; font-weight: bold; margin-bottom: 20px; color: var(--color-primary);">调配新主题</div>
-                  
-                  <div class="form-group">
-                      <label class="field-label">1. 主题基底 (选填)</label>
-                      <div style="display: flex; gap: 10px; margin-top: 8px;">
-                          <button id="m-import-json-btn" class="icon-btn" style="flex:1; padding: 10px; margin:0;">导入 JSON 配色</button>
-                          <button id="m-import-img-btn" class="icon-btn" style="flex:1; padding: 10px; margin:0;">本地壁纸</button>
-                      </div>
-                  </div>
-
-                  <div class="form-group" style="margin-top: 25px;">
-                      <label class="field-label">2. 画面微调 (仅壁纸生效)</label>
-                      <div style="display: flex; gap: 15px; margin-top: 8px;">
-                          <div style="flex: 1;">
-                              <span style="font-size: 12px; color: var(--text-muted);">遮罩颜色 (RGBA)</span>
-                              <input type="text" id="m-bg-overlay" class="hero-input" style="padding: 8px 10px; font-size: 13px; margin-top: 4px;" value="rgba(10, 15, 25, 0.65)">
-                          </div>
-                          <div style="flex: 1;">
-                              <span style="font-size: 12px; color: var(--text-muted);">模糊度</span>
-                              <input type="text" id="m-bg-blur" class="hero-input" style="padding: 8px 10px; font-size: 13px; margin-top: 4px;" value="0px">
-                          </div>
-                      </div>
-                  </div>
-
-                  <div class="form-group" style="margin-top: 25px;">
-                      <label class="field-label">3. 预览与入库</label>
-                      <div style="display: flex; gap: 10px; margin-top: 8px;">
-                          <button id="m-preview-btn" class="icon-btn" style="margin:0; padding: 10px;">预览效果</button>
-                          <input type="text" id="m-save-name" class="hero-input" style="flex:1; padding: 8px 12px; font-size: 13px; margin:0;" placeholder="名字...">
-                      </div>
-                      <button id="m-save-btn" class="primary-btn" style="width: 100%; margin-top: 15px; padding: 10px;">保存入库</button>
-                  </div>
-              </div>
-
-              <div style="flex: 1; display: flex; flex-direction: column;">
-                  <div style="font-size: 16px; font-weight: bold; margin-bottom: 20px; color: var(--text-main);">我的主题库</div>
-                  <div id="m-all-themes-list" style="overflow-y: auto; max-height: 400px; display: flex; flex-direction: column; padding-right: 5px;">
-                      </div>
-              </div>
-          </div>
-      `, async (body) => {
-          // 🚀 核心：强行拉宽弹窗，适配左右双栏
-          const modalWrapper = body.closest('.custom-modal');
-          if (modalWrapper) {
-              modalWrapper.style.width = '850px';
-              modalWrapper.style.maxWidth = '95vw';
-          }
-
-          // 初始化加载右侧列表
-          await loadAllThemesList(body.querySelector('#m-all-themes-list'));
-
-          // 左侧功能绑定：JSON
-          body.querySelector('#m-import-json-btn').onclick = () => {
-              const input = document.createElement('input'); input.type = 'file'; input.accept = '.json';
-              input.onchange = (e) => {
-                  const file = e.target.files[0]; if(!file) return;
-                  const reader = new FileReader();
-                  reader.onload = (ev) => {
-                      try {
-                          const parsed = JSON.parse(ev.target.result);
-                          if(parsed.colors) tempThemeObj.colors = { ...tempThemeObj.colors, ...parsed.colors };
-                          if(parsed.background) tempThemeObj.background = { ...tempThemeObj.background, ...parsed.background };
-                          tempThemeObj.isDark = parsed.isDark ?? true;
-                          alert("✅ 调色板 JSON 已加载，点击「预览」查看效果！");
-                      } catch(err) { alert("❌ JSON 格式错误"); }
-                  };
-                  reader.readAsText(file);
-              };
-              input.click();
-          };
-
-          // 左侧功能绑定：图片
-          body.querySelector('#m-import-img-btn').onclick = async () => {
-              const { open } = window.__TAURI__.dialog;
-              const { convertFileSrc } = window.__TAURI__.core || window.__TAURI__.tauri;
-              const path = await open({ title: "选择图片", filters: [{ name: 'Image', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'] }] });
-              if(path) {
-                  tempThemeObj.background["image-url"] = convertFileSrc(path);
-                  alert("✅ 壁纸已加载，点击「预览效果」查看！");
-              }
-          };
-
-          // 左侧功能绑定：预览
-          body.querySelector('#m-preview-btn').onclick = () => {
-              tempThemeObj.background["overlay-color"] = body.querySelector('#m-bg-overlay').value;
-              tempThemeObj.background["global-blur"] = body.querySelector('#m-bg-blur').value;
-              applyTheme(tempThemeObj);
-          };
-
-          // 左侧功能绑定：保存入库
-          body.querySelector('#m-save-btn').onclick = async () => {
-              const name = body.querySelector('#m-save-name').value.trim();
-              if(!name) return alert("⚠️ 请输入主题名称");
-              
-              tempThemeObj.background["overlay-color"] = body.querySelector('#m-bg-overlay').value;
-              tempThemeObj.background["global-blur"] = body.querySelector('#m-bg-blur').value;
-              
-              const newId = 'custom_' + Date.now();
-              await dbExecute("INSERT INTO themes (id, name, is_builtin, theme_data) VALUES (?, ?, ?, ?)", 
-                  [newId, name, false, JSON.stringify(tempThemeObj)]);
-              
-              await window.applySelectedTheme(newId);
-              body.querySelector('#m-save-name').value = ''; // 清空输入框
-          };
-
-      }, async () => { return true; }, { btnText: "完成并关闭" });
-  };
-  // ==========================================
-  // 其他模块代码 (保持不变即可)
-  // ==========================================
+  initThemeStudio();
   const displayMode = document.getElementById('cleanup-display-mode');
   const editMode = document.getElementById('cleanup-edit-mode');
   const textVal = document.getElementById('cleanup-text-val');

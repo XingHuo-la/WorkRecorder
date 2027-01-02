@@ -112,7 +112,7 @@ import {
 import { relationConfig, normalizeRelationIds, relationText } from './relationField.js';
 // 跳转栈（T09）：换表 = 之前的「上一条记录」已经不在语境里，整栈作废
 import { reset as resetNav } from './navigation.js';
-import { createPendingEdits } from './pendingEdits.js';
+import { createPendingEdits, valuesSignature } from './pendingEdits.js';
 
 const CHUNK = 60;
 const ROW_LIMIT_HINT = 5000;
@@ -363,6 +363,7 @@ function markSaving() {
 }
 
 function markSaved() {
+  if (editingChanged()) { markDirty(); return; }
   const el = host?.querySelector('[data-save-state]');
   if (el) {
     el.textContent = '已保存到本地';
@@ -376,7 +377,7 @@ function markSaved() {
 function markDirty() {
   const el = host?.querySelector('[data-save-state]');
   if (el) {
-    el.textContent = `● 未保存（${drafts.size} 行）`;
+    el.textContent = editingChanged() ? '编辑中 · 未保存' : `● 未保存（${drafts.size} 行）`;
     el.classList.remove('is-saving');
     el.classList.add('is-dirty');
   }
@@ -529,6 +530,11 @@ function filterRows(rows) {
     list = list.filter(row =>
       fields.some(field => searchTextOf(field, row.values[field.key]).toLowerCase().includes(keyword))
     );
+  }
+  // 临时保留本次新增的行。筛选条件继续显示，用户可以随时恢复。
+  if (state.revealId != null && !list.some(row => String(row.id) === state.revealId)) {
+    const pending = rows.find(row => String(row.id) === state.revealId);
+    if (pending) list = [...list, pending];
   }
   if (state.sorts.length) {
     const { key, dir } = state.sorts[0];
@@ -777,7 +783,6 @@ function renderSheet({ resetScroll = false } = {}) {
     <header class="sh-sheet-head">
       <h1 class="sh-sheet-title" data-act="rename-sheet" title="点击重命名">${escapeHtml(sheet.name)}</h1>
       <span class="sh-sheet-meta">${visibleFields().length} 字段 · ${total} 条记录</span>
-      <span class="sh-save${drafts.size ? ' is-dirty' : ''}" data-save-state>${drafts.size ? `● 未保存（${drafts.size} 行）` : '已保存到本地'}</span>
     </header>
 
     ${toolbarHtml()}
@@ -795,8 +800,24 @@ function renderSheet({ resetScroll = false } = {}) {
       </div>
     </div>
 
-    <div class="sh-status"><span data-status-text>${shown === total ? `共 ${total} 条记录` : `筛选出 ${shown} / ${total} 条`}</span></div>
+    <div class="sh-status">
+      <span data-status-text>${shown === total ? `共 ${total} 条记录` : `筛选出 ${shown} / ${total} 条`}</span>
+      <button type="button" data-act="restore-filter" ${state.revealId == null ? 'hidden' : ''}>临时显示新行 · 恢复筛选</button>
+      <select data-density aria-label="表格显示密度" title="调整自动行的显示密度，不改变手动行高">
+        <option value="compact">紧凑</option><option value="normal">标准</option><option value="relaxed">宽松</option>
+      </select>
+      <span class="sh-save${drafts.size ? ' is-dirty' : ''}" role="status" data-save-state>${drafts.size ? `● 未保存（${drafts.size} 行）` : '已保存到本地'}</span>
+    </div>
   </div>`;
+
+  const density = host.querySelector('[data-density]');
+  try { density.value = localStorage.getItem('wr.density') || 'normal'; } catch { /* 用标准行高 */ }
+  host.dataset.spacing = density.value;
+  density.onchange = () => {
+    host.dataset.spacing = density.value;
+    try { localStorage.setItem('wr.density',density.value); } catch { /* 仅本次会话 */ }
+    syncAutoRows(host);
+  };
 
   // 列宽还是权重（这张表第一次在像素模型下打开）：趁 tbody 还没画，按当前实际宽度
   // 固化一次。放在画行之前是为了不闪 —— 表头和新列宽在同一帧里定下来。
@@ -857,8 +878,9 @@ function renderBodyRows(reset) {
     if (reset) {
       tbody.innerHTML = `<tr class="sh-empty-row"><td colspan="${visibleFields().length + 2}">
         <div class="sh-table-empty">
-          <div class="sh-empty-title">还没有记录</div>
-          <div class="sh-empty-desc">点下面的「新建记录」，或者直接在第一行写。</div>
+          ${state.search || activeFilters().length
+            ? '<div class="sh-empty-title">没有符合条件的记录</div><button type="button" data-act="clear-conditions">清除搜索和筛选</button>'
+            : '<div class="sh-empty-title">还没有记录</div><div class="sh-empty-desc">点击下方「新建记录」开始填写。按 Tab 换列，Ctrl+S 保存。</div>'}
         </div>
       </td></tr>`;
     }
@@ -921,7 +943,7 @@ function bindScroll() {
 // 数据装载
 // ==========================================
 
-async function refreshSheets() {
+async function refreshSheets(meta) {
   // 读失败只提示、不抛：列表读不出来不该把「刚建好的表」也一起回滚掉。
   try {
     state.sheets = await listSheets();
@@ -936,7 +958,7 @@ async function refreshSheets() {
   try { state.fieldIndex = await listAllFields(); } catch (error) { state.fieldIndex = new Map(); }
   // 备注是列表上的一行字，读失败不该让列表报错 —— 退化成「只有表名」。
   try { state.sheetNotes = await listSheetNotes(); } catch (error) { state.sheetNotes = new Map(); }
-  notifySheetList();
+  return notifySheetList(meta);
 }
 
 // 表格列表变化（新建 / 重命名 / 删除 / 首次加载）时通知宿主重画表 tab 条。
@@ -946,7 +968,7 @@ let sheetListListener = null;
 function notifySheetList(meta) {
   if (!sheetListListener) return;
   try {
-    sheetListListener(getSheetList(), meta || null);
+    return sheetListListener(getSheetList(), meta || null);
   } catch (error) {
     console.warn('表格列表回调失败', error);
   }
@@ -1022,7 +1044,6 @@ export async function discardSheetEdits() {
 /** 把当前表格的草稿落库（离开表格视图 / 切到看板/画廊/日历前调）。返回 false = 保存失败。 */
 export async function flushSheetEdits() {
   if (!isSheetStoreReady() || !state.sheet) return true;
-  if (!drafts.dirty) return true;
   return savePendingRows({ silent: true });
 }
 
@@ -1102,7 +1123,6 @@ export async function locateRow(tableId, rowId) {
 
   const gridApi = ensureGrid();
   gridApi.select(index, 0);
-  gridApi.focus(index, 0);
   return true;
 }
 
@@ -1126,7 +1146,7 @@ async function openSheet(sheetId, options = {}) {
   // 重读前先处理这张表的草稿：reloadRows / drafts.reset 会整份重读，
   // 带着草稿重开等于把用户的改动静默扔掉。有未保存改动 → 三选一（保存 / 不保存 / 取消），
   // 不再静默保存。选「不保存」时先把内存改回去、再读新表。
-  if (drafts.dirty) {
+  if (savingRows || drafts.dirty || editingChanged()) {
     const verdict = await askBeforeLeave();
     if (verdict === 'cancel') {
       toast('表格还有未保存的改动，先留在当前表', 'info');
@@ -1138,6 +1158,7 @@ async function openSheet(sheetId, options = {}) {
   // 留着只会让 Esc 把人带回一张不相干的记录上。
   if (String(state.sheet?.id ?? '') !== String(sheet.id)) resetNav();
   state.sheet = sheet;
+  state.revealId = null;
   state.filters = [];
   state.sorts = [];
   state.search = '';
@@ -1180,7 +1201,7 @@ async function backToLibrary() {
   closeAllPanels();
   // 回库前问一句：有未保存改动 → 保存 / 不保存 / 取消。库里显示的是库里的数，
   // 带着没保存的改动回去会显示旧值，所以不保存就要真的丢掉草稿。
-  if (drafts.dirty) {
+  if (savingRows || drafts.dirty || editingChanged()) {
     const verdict = await askBeforeLeave();
     if (verdict === 'cancel') return;
     if (verdict === 'discard') drafts.clear();
@@ -1199,7 +1220,7 @@ async function reloadFields() {
 
 async function reloadRows() {
   // 结构变了要重读：草稿还没落库就先写下去，否则重读会把它盖掉
-  if (drafts.dirty) await savePendingRows({ silent: true });
+  if (!await savePendingRows({ silent: true })) throw new Error('表格尚未保存，已保留草稿');
   state.rows = await readTableRows(state.sheet);
   drafts.reset(state.rows);
   state.rowsToken += 1;
@@ -1253,6 +1274,34 @@ const drafts = createPendingEdits({
   onChange: dirty => (dirty ? markDirty() : markSaved()),
 });
 
+// 编辑器里的值在失焦或回车之前还没进入 drafts，保存、退出和状态条都要看它。
+let liveEditor = null;
+let savingRows = null;
+function editingChanged() {
+  return !!liveEditor?.input.isConnected && liveEditor.input.value !== liveEditor.original;
+}
+
+function trackEditor(cell, input) {
+  const edit = { input, original:input.value, composing:false };
+  liveEditor = edit;
+  const refresh = () => (editingChanged() || drafts.dirty) ? markDirty() : markSaved();
+  input.addEventListener('input', refresh);
+  input.addEventListener('compositionstart', () => { edit.composing = true; });
+  input.addEventListener('compositionend', () => { edit.composing = false; refresh(); });
+  input.addEventListener('blur', () => {
+    if (liveEditor === edit) { liveEditor = null; refresh(); }
+  }, { once:true });
+  input.addEventListener('keydown', event => {
+    if (event.key !== 'Tab' || event.isComposing || event.keyCode === 229 || edit.composing) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    input.blur();
+    if (!cell.isConnected) return;
+    selectFromCell(cell);
+    ensureGrid().move(0, event.shiftKey ? -1 : 1, true);
+  }, true);
+}
+
 function writeRow(row) {
   drafts.write(row);
   return Promise.resolve();
@@ -1263,27 +1312,61 @@ function writeRow(row) {
  * @param {{silent?:boolean}} [opts] silent = 不弹「已保存」（换表 / 退出前自动刷盘用）
  */
 async function savePendingRows({ silent = false } = {}) {
+  if (liveEditor?.input.isConnected) {
+    if (liveEditor.composing) return false;
+    // fieldTypes 的 blur 处理会同步提交值到草稿，再异步登记撤销。
+    liveEditor.input.blur();
+    if (editingChanged()) return false;
+  }
+  // 连按保存时先等上一批完成，防止较早的写入晚于新值返回。
+  while (savingRows) await savingRows;
   if (!drafts.dirty) {
+    if (editingChanged()) return false;
     if (!silent) toast('没有需要保存的更改', 'info');
     return true;
   }
   const sheet = state.sheet;
   if (!sheet) return false;
-  const rows = drafts.rows();
-  // 拍在 await 之前：保存这几百毫秒里用户接着敲的那一行，不能算成已落库
-  const saved = drafts.signatures();
+  savingRows = persistRows(sheet, silent);
+  try {
+    return await savingRows;
+  } finally {
+    savingRows = null;
+  }
+}
+
+async function persistRows(sheet, silent) {
   markSaving();
   try {
-    for (const row of rows) await saveTableRow(sheet, row, row.values);
-    drafts.settle(saved);
-    await touchSheet(sheet.id);
-    if (drafts.dirty) markDirty();
-    else markSaved();
+    // 同一批次固定写入按下保存时的值。只确认实际写成功的行，失败的留给重试。
+    const rows = drafts.rows().map(row => ({row, values:structuredClone(row.values)}));
+    const written = new Map();
+    try {
+      for (const {row, values} of rows) {
+        await saveTableRow(sheet, row, values);
+        written.set(String(row.id), valuesSignature(values));
+      }
+    } finally {
+      drafts.settle(written);
+      // 保存中撤销回旧值时，草稿可能已按旧基线清空；现在要和新基线再比一次。
+      for (const {row} of rows) {
+        const saved = written.get(String(row.id));
+        if (saved && !drafts.has(row.id) && valuesSignature(row.values) !== saved) drafts.write(row);
+      }
+    }
+    try {
+      await touchSheet(sheet.id);
+    } catch (error) {
+      console.warn('记录已保存，表格更新时间写入失败', error);
+    }
+    if (drafts.dirty || editingChanged()) { markDirty(); return false; }
+    markSaved();
     if (!silent) toast(rows.length === 1 ? '已保存' : `已保存 ${rows.length} 行`);
     return true;
   } catch (error) {
-    markSaved();
     markDirty();
+    const status = host?.querySelector('[data-save-state]');
+    if (status) status.textContent = '保存失败 · 草稿已保留';
     toast(`保存失败：${error?.message || error}`, 'danger');
     return false;
   }
@@ -1292,10 +1375,12 @@ async function savePendingRows({ silent = false } = {}) {
 // 关窗前要问一句、Ctrl+S 要能落库 —— 都从这里取「表格有没有未保存的改动」
 registerDirtySource({
   name: 'sheet',
-  hasPending: () => drafts.dirty,
+  hasPending: () => !!savingRows || drafts.dirty || editingChanged(),
+  writing: () => savingRows,
+  composing: () => !!liveEditor?.input.isConnected && liveEditor.composing,
   save: () => savePendingRows({ silent: true }),
-  describe: () => (state.sheet && drafts.dirty
-    ? `表格「${state.sheet.name}」还有 ${drafts.size} 行改动没保存`
+  describe: () => (state.sheet && (drafts.dirty || editingChanged())
+    ? `表格「${state.sheet.name}」还有${editingChanged() ? '正在编辑的内容' : ` ${drafts.size} 行改动`}没保存`
     : ''),
 });
 
@@ -1540,7 +1625,10 @@ function startCellEdit(field, row, cellEl, opts = {}) {
     commit: value => commitCell(field, row, cellEl, value),
     toast,
     placeholder: cellCtx(field).placeholder,
-    onSettled: () => focusIfIdle(cellEl),
+    onSettled: () => {
+      if (drafts.dirty) markDirty(); else markSaved();
+      focusIfIdle(cellEl);
+    },
     // 关联字段：候选行来自「字段配置里指向的那张表」，点开面板时才查 ——
     // 表格本身不需要这份数据，提前拉一遍等于每次滚动都多打一次库。
     loadTargets: () => listRelationTargets(relationConfig(field).targetSheetId),
@@ -1549,11 +1637,14 @@ function startCellEdit(field, row, cellEl, opts = {}) {
   // Excel 的「直接敲字覆盖」：选中一格后打第一个字符，编辑器起来时里面只有这个字符，
   // 光标跟在它后面。旧表（tablePage.js）认 opts.char，合流到 sheetPage 时漏接了 ——
   // 结果在基础表里选中一格直接打字，字会凭空消失，只剩原来的内容。
+  const inline = cellEl.querySelector('.ft-inline-input:not(.ft-date-input)');
+  if (inline) trackEditor(cellEl, inline);
   const typed = opts.char;
   if (typed != null && typed !== '') {
     const input = cellEl.querySelector('.ft-inline-input');
     if (input && (input.tagName === 'INPUT' || input.tagName === 'TEXTAREA')) {
       input.value = String(typed);
+      if (editingChanged()) markDirty();
       const end = input.value.length;
       try { input.setSelectionRange(end, end); } catch (error) { /* 忽略 */ }
     }
@@ -1757,6 +1848,7 @@ function presetNewRowValues() {
 }
 
 async function addRow() {
+  if (!await flushSheetEdits()) return;
   // 自建表：建出来就是一行空记录，不预填任何字段值（所见即所得：建出来什么样就是什么样）
   // 预置表：它是一条「工作记录」，有既定形状，见 presetNewRowValues。
   const values = state.sheet?.kind === 'preset' ? presetNewRowValues() : {};
@@ -1770,17 +1862,24 @@ async function addRow() {
     return;
   }
   registerRowCreateUndo(id, '新建记录');
+  state.revealId = null;
+  if (id != null && (state.search || activeFilters().length) &&
+      !rowsInView().some(row => String(row.id) === String(id))) state.revealId = String(id);
   renderSheet();
 
   // 长表是分块渲染的，新记录在最后一块：先补块补到能看见它，再滚过去。
   // 以前超过 60 行时这里根本查不到元素，新建完什么都不发生。
-  const cell = ensureRowRendered(id);
+  const first = ensureRowRendered(id);
+  const cells = [...(first?.closest('tr')?.querySelectorAll('.sh-cell[data-key]') || [])];
+  const textField = visibleFields().find(item => item.type === 'text');
+  const cell = cells.find(el => el.dataset.key === textField?.key) ||
+    cells.find(el => el.dataset.key !== 'created_at') || first;
   if (cell) {
     cell.scrollIntoView({ block: 'nearest' });
     const field = state.fields.find(item => item.key === cell.dataset.key);
     const row = state.rows.find(item => String(item.id) === String(id));
     if (field && row) {
-      if (grid && grid.sel.size() > 1) clearSelection();
+      selectFromCell(cell);
       startCellEdit(field, row, cell);
     }
   }
@@ -3665,27 +3764,44 @@ function openNewSheetModal(preset = null) {
     const nameInput = modalBody.querySelector('[data-name]');
     nameInput?.focus();
     nameInput?.select();
+    let suggested = nameInput?.value;
+    nameInput?.addEventListener('keydown', event => {
+      if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return;
+      event.preventDefault();
+      document.getElementById('global-modal-confirm')?.click();
+    });
     modalBody.querySelector('[data-templates]')?.addEventListener('click', event => {
       const btn = event.target.closest('[data-template]');
       if (!btn) return;
       modalBody.querySelectorAll('.sh-template').forEach(item => item.classList.toggle('is-active', item === btn));
-      if (nameInput) nameInput.value = defaultSheetName(btn.dataset.template);
+      if (nameInput && (!nameInput.value.trim() || nameInput.value === suggested)) {
+        suggested = defaultSheetName(btn.dataset.template);
+        nameInput.value = suggested;
+        nameInput.select();
+      }
     });
   }, async modalBody => {
     const name = modalBody.querySelector('[data-name]')?.value.trim();
     const template = modalBody.querySelector('.sh-template.is-active')?.dataset.template || 'blank';
     const taskId = modalBody.querySelector('[data-task]')?.value || null;
     if (!name) { modalBody.querySelector('[data-name]')?.focus(); return false; }
+    let sheetId;
     try {
-      const sheetId = await createSheet({ name, taskId, templateKey: template });
-      await refreshSheets();
-      await openSheet(sheetId, { autoOpen: true });
-      toast('表格已创建');
-      return true;
+      sheetId = await createSheet({ name, taskId, templateKey: template });
     } catch (error) {
       toast(`创建失败：${error?.message || error}`, 'danger');
       return false;
     }
+    // 首次从表库创建时网格还没挂载。由宿主走正常进表路径，避免重复绘制或重复插入。
+    try {
+      const opened = await refreshSheets({ autoOpen:true, createdId:sheetId });
+      if (!sheetListListener) await openSheetTab(sheetId);
+      else if (!opened) throw new Error('请从表库打开');
+      toast('表格已创建');
+    } catch (error) {
+      toast(`表格已创建，未能打开：${error?.message || error}`, 'danger');
+    }
+    return true;
   }, { btnText: '创建表格' });
 }
 
@@ -3935,6 +4051,7 @@ let collapsedVersion = 0;
 function viewSignature() {
   return [
     state.rowsToken,
+    state.revealId ?? '',
     collapsedVersion,
     state.search || '',
     JSON.stringify(activeFilters()),
@@ -5075,6 +5192,17 @@ function onHostClick(event) {
   const actEl = event.target.closest('[data-act]');
   if (actEl) {
     const act = actEl.dataset.act;
+    if (act === 'clear-conditions' || act === 'restore-filter') {
+      state.revealId = null;
+      if (act === 'clear-conditions') {
+        state.search = '';
+        state.filters = [];
+        resetPresetQuick();
+      }
+      renderSheet({resetScroll:true});
+      host.querySelector('[data-search]')?.focus();
+      return;
+    }
     if (act === 'new-sheet') { openNewSheetModal(); return; }
     if (act === 'back') { backToLibrary(); return; }
     if (act === 'new-row') { addRow(); return; }
@@ -5094,6 +5222,7 @@ function onHostClick(event) {
   // 与页面表头原来那排 chip 的手感一致。
   const quick = event.target.closest('[data-quick]');
   if (quick) {
+    state.revealId = null;
     presetQuick.mode = quick.dataset.quick || 'all';
     renderSheet({ resetScroll: true });
     return;
@@ -5107,6 +5236,7 @@ function onHostClick(event) {
 
   const removeChip = event.target.closest('[data-remove-chip]');
   if (removeChip) {
+    state.revealId = null;
     state.filters.splice(Number(removeChip.dataset.removeChip), 1);
     renderSheet();
     return;
@@ -5185,6 +5315,7 @@ function onHostChange(event) {
   const tag = event.target.closest?.('[data-quick-tag]');
   const sub = event.target.closest?.('[data-quick-sub]');
   if (!tag && !sub) return;
+  state.revealId = null;
   if (tag) presetQuick.tag = tag.value;
   if (sub) presetQuick.sub = sub.value;
   renderSheet({ resetScroll: true });
@@ -5194,6 +5325,7 @@ function onHostChange(event) {
 }
 
 function applyFilters(filters) {
+  state.revealId = null;
   state.filters = Array.isArray(filters) ? filters : [];
   // 换了筛选条件，列表已经换了，回顶部才是对的
   renderSheet({ resetScroll: true });
@@ -5531,6 +5663,9 @@ export async function initSheetPage() {
     let composing = false;
 
     const applySearch = value => {
+      state.revealId = null;
+      const restore = host.querySelector('[data-act="restore-filter"]');
+      if (restore) restore.hidden = true;
       state.search = String(value || '').trim();
       // 选区存的是「筛选后列表里的下标」，筛完就不指原来那些行了。
       // 不清掉的话高亮会留在屏幕上，而实际指向的行已经换了一批。
@@ -5560,7 +5695,7 @@ export async function initSheetPage() {
       if (!input) return;
       if (composing || event.isComposing) return;
       clearTimeout(searchTimer);
-      searchTimer = setTimeout(() => applySearch(input.value), 160);
+      searchTimer = setTimeout(() => { if (input.isConnected) applySearch(input.value); }, 160);
     });
   }
 

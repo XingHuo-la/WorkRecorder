@@ -61,10 +61,10 @@ body[data-skin="v4"] .rd-card {
 }
 
 body[data-skin="v4"] .rd-sec {
-  padding: 8px 12px 12px;
+  padding: 12px 14px 14px;
   border: 1px solid var(--v4-line);
-  border-radius: 12px;
-  background: var(--v4-surface);
+  border-radius: var(--panel-radius,12px);
+  background: color-mix(in srgb,var(--color-primary) 3%,var(--paper));
 }
 
 body[data-skin="v4"] .rd-sec-head {
@@ -77,9 +77,9 @@ body[data-skin="v4"] .rd-sec-head {
 }
 
 body[data-skin="v4"] .rd-sec-title {
-  color: var(--v4-text-2);
-  font-size: 11px;
-  font-weight: 500;
+  color: var(--accent-text);
+  font-size: 13px;
+  font-weight: 600;
   letter-spacing: 0.06em;
   line-height: 1.4;
 }
@@ -311,6 +311,7 @@ body[data-skin="v4"] .cle-overlay {
 }
 
 body[data-skin="v4"] .cle-panel {
+  --status-warning: color-mix(in srgb, var(--color-warning) 42%, var(--v4-text));
   display: grid;
   grid-template-rows: 58px minmax(0, 1fr) 40px;
   width: min(1180px, calc(100vw - 48px));
@@ -318,7 +319,7 @@ body[data-skin="v4"] .cle-panel {
   overflow: hidden;
   border: 1px solid var(--v4-line-2);
   border-radius: 16px;
-  background: var(--bg-card);
+  background: var(--paper);
   box-shadow:
     0 8px 24px rgba(0, 0, 0, 0.18),
     0 32px 80px rgba(0, 0, 0, 0.32);
@@ -699,7 +700,7 @@ body[data-skin="v4"] .cle-titled-badge {
   padding: 1px 6px;
   border: 1px solid var(--v4-line-2);
   border-radius: 999px;
-  background: var(--bg-card);
+  background: var(--paper);
   color: var(--v4-text-3);
   font-size: 10px;
   line-height: 14px;

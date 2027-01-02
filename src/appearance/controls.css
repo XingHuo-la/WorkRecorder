@@ -1,0 +1,169 @@
+/* 新控件。表格尺寸和主题色仍在各自的组件规则里定义。 */
+#theme-studio {
+  padding:0; width:min(974px,calc(100vw - 40px)); max-width:none; max-height:calc(100vh - 34px);
+  border:1px solid var(--v4-line); border-radius:16px;
+  box-shadow:0 25px 90px #0a11263b; margin:auto;
+}
+#theme-studio::backdrop { background:rgba(13,20,38,.34); backdrop-filter:blur(3px) }
+#theme-studio.preview { width:min(620px,94vw); margin:auto auto 18px }
+#theme-studio.preview::backdrop { background:transparent; backdrop-filter:none }
+#theme-studio.targeting {
+  inset:0; margin:0; padding:0; width:100vw; height:100vh; max-height:none; overflow:hidden;
+  background:transparent; border:0; border-radius:0; box-shadow:none;
+}
+#theme-studio.targeting::backdrop { background:transparent; backdrop-filter:none }
+
+/* 遮罩可透，表单、菜单及操作区始终有实底。 */
+body[data-skin="v4"] .custom-modal-overlay {
+  background:rgba(9,15,31,.46)!important;
+  backdrop-filter:blur(2px)!important;
+}
+body[data-skin="v4"] :is(.custom-modal,.nt-menu,.modal-actions) {
+  background:var(--paper)!important;
+  backdrop-filter:none!important;
+}
+body[data-skin="v4"] .custom-modal :is(.sh-input,.sh-select,.hero-input) {
+  background-color:var(--v4-surface)!important;
+  border:1px solid var(--v4-line-2)!important;
+  color:var(--v4-text)!important;
+}
+body[data-skin="v4"] .custom-modal .sh-template {
+  height:auto!important; min-height:61px!important; padding:9px 12px!important;
+  gap:4px!important; line-height:1.45!important;
+  background:var(--v4-surface)!important;
+}
+body[data-skin="v4"] .custom-modal .sh-template.is-active {
+  background:var(--accent-tint)!important; border-color:var(--color-primary)!important;
+}
+body[data-skin="v4"] .custom-modal :is(.sh-label,.sh-template-desc,.sh-empty-note) {
+  font-size:12px!important; color:var(--v4-text-2)!important;
+}
+body[data-skin="v4"] .custom-modal :is(.sh-label-gap,.sh-empty-note) { margin-top:12px!important }
+body[data-skin="v4"] .custom-modal .btn-primary,body[data-skin="v4"] .sh-pop .sh-btn.is-primary {
+  background:var(--v4-solid)!important; color:var(--v4-solid-ink)!important; box-shadow:none!important;
+}
+body[data-skin="v4"] .custom-modal .btn-primary:hover { filter:brightness(.94) }
+body[data-skin="v4"] :is(.custom-modal,.cmdk,.sh-pop) :focus-visible {
+  outline:2px solid var(--accent-text)!important;outline-offset:2px;
+}
+#workspace-view #lib-new-sheet {
+  height:32px!important; padding:0 12px!important; border:1px solid var(--v4-line-2)!important;
+  color:var(--v4-text)!important; background:var(--paper)!important;
+  border-radius:var(--control-radius,8px)!important; font-size:13px!important;
+}
+#workspace-view #lib-new-sheet:hover { background:var(--v4-surface)!important }
+body[data-skin="v4"] .sh-pop.sh-filterpanel {width:min(440px,calc(100vw - 24px))!important;max-width:calc(100vw - 24px)!important}
+body[data-skin="v4"] .sh-filterpanel .sh-filter-row { gap:6px!important }
+body[data-skin="v4"] .sh-filterpanel .sh-filter-row > :is([data-filter-key],[data-filter-op],[data-filter-value],.sh-filter-placeholder) {
+  min-width:0!important; width:0!important; flex:1 1 0!important;
+}
+body[data-skin="v4"] .sh-filterpanel .sh-filter-row > [data-filter-op] {flex:0 0 94px!important}
+body[data-skin="v4"] .sh-filterpanel .sh-filter-row > [data-filter-key] {flex:1.05 1 0!important}
+body[data-skin="v4"] .sh-filterpanel .sh-filter-row > [data-filter-value] {flex:1.25 1 0!important}
+body[data-skin="v4"] .sh-filterpanel .sh-filter-row > button {flex:none!important}
+body[data-skin="v4"] [data-spacing] :is([data-act="clear-conditions"],[data-act="restore-filter"]) {
+  color:var(--accent-text)!important; background:var(--accent-tint)!important;
+  font:12px var(--v4-sans)!important; padding:5px 9px!important; border:0!important;
+  border-radius:var(--control-radius,8px)!important;cursor:pointer;
+}
+body[data-skin="v4"] .sh-status [data-act="restore-filter"][hidden] { display:none!important }
+
+#workspace-view .sidebar-find { margin:0 0 14px;flex:none }
+#workspace-view .sidebar-find .sidebar-cmdk { width:100%;gap:8px }
+#workspace-view .sidebar-find kbd { margin-left:auto }
+#workspace-view .sidebar .nav-menu { flex:0 0 auto;min-height:0 }
+#workspace-view .sidebar.is-collapsed #sheet-shortcuts { visibility:hidden }
+#workspace-view .sidebar.is-collapsed .sidebar-find { order:1; margin:0 0 4px }
+#workspace-view .sidebar.is-collapsed .sidebar-foot { order:2 }
+#sheet-shortcuts {
+  flex:1 1 0; min-height:0; overflow-y:auto;overflow-x:hidden;
+  margin:14px 0 8px;scrollbar-width:thin;
+}
+#sheet-shortcuts h3 {
+  margin:12px 10px 6px; font:600 12px/1.5 var(--v4-sans); color:var(--nav-muted,var(--v4-text-3));
+}
+#sheet-shortcuts button,.lib-star {
+  display:flex;align-items:center;gap:10px;
+  background:transparent;border:none;box-shadow:none;cursor:pointer;
+  border-radius:var(--control-radius,8px);color:var(--v4-text-2);
+}
+#sheet-shortcuts button {
+  width:100%;min-height:32px;padding:6px 11px;
+  font:400 13px/1.4 var(--v4-sans);text-align:left;
+}
+#sheet-shortcuts span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+#sheet-shortcuts .wr-icon,.lib-star .wr-icon { width:15px; height:15px; flex:none }
+#sheet-shortcuts button { background:transparent!important; color:var(--nav-text,var(--v4-text-2))!important }
+#workspace-view .lib-star { background:transparent!important; color:var(--v4-text-2)!important }
+#sheet-shortcuts button:hover,#workspace-view .lib-star:hover { background:var(--v4-surface-2)!important;color:var(--v4-text)!important }
+#sheet-shortcuts button[aria-current=true] { background:var(--paper)!important; color:var(--accent-text)!important; font-weight:600!important }
+#workspace-view .lib-star { justify-content:center; width:30px;height:30px;flex:none;padding:0!important }
+.lib-star[aria-pressed=true] .wr-icon, #sheet-shortcuts [href="#ic-star"] { color:var(--accent-text);fill:currentColor }
+.lib-find {
+  display:flex;align-items:center;gap:7px;padding:0 10px;
+  border:1px solid var(--v4-line);background:var(--paper);border-radius:var(--control-radius,8px);
+  color:var(--v4-text-3);width:clamp(135px,17vw,220px);height:32px;
+}
+.lib-find .wr-icon {width:14px;height:14px;flex:none}
+#lib-find {
+  border:0!important; background:transparent!important; padding:0!important; color:var(--v4-text)!important;
+  box-shadow:none!important; min-height:0!important; height:28px!important;
+  font:13px var(--v4-sans)!important; width:100%; min-width:0;
+}
+#lib-find::placeholder { color:var(--v4-text-3) }
+#lib-no-match { text-align:center; padding:26px; color:var(--v4-text-2) }
+#workspace-view :is(.lib-find:focus-within,button:focus-visible,select:focus-visible) {
+  outline:2px solid var(--color-primary)!important;outline-offset:1px;
+}
+#workspace-view .lib-list:empty { border:0!important }
+#workspace-view .lib-row:focus-within .lib-more { opacity:1!important }
+
+[data-spacing=compact] { --row-size:42px }
+[data-spacing=relaxed] { --row-size:58px }
+[data-spacing] .sh-table tbody td.sh-td-index:not(.is-sel) { background:var(--v4-surface)!important }
+[data-spacing] .sh-table :is(.sh-th-btn,.sh-rownum) { border-radius:0!important; background:transparent!important }
+[data-spacing] .sh-table .sh-th-btn:hover { background:var(--accent-tint)!important }
+[data-spacing] .sh-table .sh-td { border-color:var(--grid-line,var(--v4-line))!important }
+[data-spacing] .sh-status::after { content:none!important }
+[data-spacing] .sh-status .sh-save { font-size:12px!important;color:var(--v4-text-2)!important }
+[data-spacing] .sh-status .sh-save.is-dirty { color:var(--accent-text)!important;font-weight:600 }
+[data-spacing] .sh-status .sh-save.is-dirty::before { content:none!important }
+.sh-status select[data-density], .sh-drawer select.rd-window-size {
+  appearance:auto!important; min-width:60px; width:auto!important;
+  color:var(--v4-text-2)!important; font:12px var(--v4-sans)!important;
+  background:var(--paper)!important; border-radius:6px!important;border:1px solid var(--v4-line)!important;
+  height:26px!important;min-height:0!important;padding:0 6px!important;cursor:pointer;
+}
+.sh-drawer[data-drawer-size] {top:28px!important;max-width:100vw}
+.sh-drawer[data-drawer-size=center] {
+  inset:calc(6vh + 14px) 0 calc(6vh - 14px)!important;
+  margin:auto;width:min(850px,90vw)!important;max-width:none!important;
+  border:1px solid var(--v4-line);border-radius:var(--panel-radius,12px);overflow:hidden;
+}
+.sh-drawer[data-drawer-size=full] { left:0!important; width:100%!important;max-width:none!important }
+.sh-drawer[data-drawer-size=full] .sh-drawer-body {padding-inline:max(26px,calc(50% - 490px))!important}
+@media (max-width:960px) {
+  #workspace-view .lib-page {padding-inline:20px!important}
+  #workspace-view .lib-head {flex-wrap:wrap}
+  #workspace-view .sheet-pane .sh-toolbar {flex-wrap:wrap!important;height:auto!important}
+  #workspace-view .sheet-pane .sh-tool {padding:0 6px!important}
+  #workspace-view .sheet-pane .sh-search {width:144px!important;min-width:136px!important}
+  #workspace-view .sheet-pane .sh-search input {width:100%!important;min-width:0}
+  #workspace-view .sheet-pane .sh-tool {font-size:12px!important}
+  #workspace-view .sheet-pane .sh-toolbar {gap:3px!important}
+  #workspace-view .sheet-pane .sh-tool-gap {min-width:0!important}
+  #workspace-view .sheet-pane .sh-btn.is-primary {padding:0 8px!important}
+  #subview-settings .settings-row, #subview-settings .settings-row-control {flex-wrap:wrap!important}
+  #workspace-view #subview-settings .settings-data-panel {grid-template-columns:1fr!important}
+}
+@media (max-width:860px) {
+  #workspace-view .sheet-pane .sh-toolbar {row-gap:7px!important}
+  #workspace-view .sheet-pane .sh-search {order:2; flex:1 0 100%!important}
+  #workspace-view .lib-head-actions {flex-wrap:wrap!important}
+  #workspace-view .sheet-pane .sh-status {flex-wrap:wrap; height:auto!important; min-height:34px}
+}
+@media (prefers-reduced-motion: reduce) {
+  #workspace-view .sidebar, #workspace-view .nav-item, .sh-drawer[data-drawer-size], .vp-card {
+    transition:none!important;
+  }
+}

@@ -7238,13 +7238,13 @@ textarea:focus,
 #subview-dashboard .completed-todos-section { order: 9; }
 #subview-dashboard .legacy-hidden-list { order: 10; }
 
-/* Tauri's minimum window width is 800px, so the compact shell must engage above it. */
+/* 旧工作台的窄屏顶栏。当前桌面布局在最小窗口仍使用可收起侧栏。 */
 @media screen and (max-width: 860px) {
-  #workspace-view {
+  body:not([data-skin="v4"]) #workspace-view {
     flex-direction: column;
   }
 
-  #workspace-view .sidebar {
+  body:not([data-skin="v4"]) #workspace-view .sidebar {
     width: 100% !important;
     max-width: none !important;
     height: auto !important;
@@ -7257,13 +7257,13 @@ textarea:focus,
     border-bottom: 1px solid var(--border-light) !important;
   }
 
-  #workspace-view .sidebar-brand,
+  body:not([data-skin="v4"]) #workspace-view .sidebar-brand,
   #workspace-view #back-btn,
   #workspace-view .sidebar > div[style*="flex: 1"] {
     display: none !important;
   }
 
-  #workspace-view .nav-menu {
+  body:not([data-skin="v4"]) #workspace-view .nav-menu {
     display: grid;
     grid-template-columns: repeat(5, minmax(0, 1fr));
     width: 100%;
@@ -7271,7 +7271,7 @@ textarea:focus,
     margin: 0;
   }
 
-  #workspace-view .nav-item {
+  body:not([data-skin="v4"]) #workspace-view .nav-item {
     min-width: 0;
     justify-content: center;
     gap: 7px;
@@ -7279,7 +7279,7 @@ textarea:focus,
     white-space: nowrap;
   }
 
-  #workspace-view .main-content {
+  body:not([data-skin="v4"]) #workspace-view .main-content {
     width: 100%;
     min-height: 0;
     flex: 1 1 auto;

@@ -875,6 +875,12 @@ export async function setRowHeight(rowId, height) {
   ]);
 }
 
+// 直接写 record 时，更新零行不能算保存成功（例如编辑期间源行被移除）。
+async function writeRecord(sql, params) {
+  const changed = await db().dbExecute(sql, params);
+  if (changed === 0 || changed === null) throw new Error('未能更新记录，请检查记录是否仍存在');
+}
+
 export async function saveRowValues(rowId, values) {
   const stamp = nowStamp();
   // values 里带着摊平进来的 created_at（读的时候注进去的），它属于结构列。
@@ -883,7 +889,7 @@ export async function saveRowValues(rowId, values) {
   const next = String(createdAt ?? '').trim();
   if (!next) {
     // 没带创建时间 / 被清空：结构列一个字都不动（创建时间不允许变空）
-    await db().dbExecute('UPDATE record SET custom = ?, updated_at = ? WHERE id = ?', [
+    await writeRecord('UPDATE record SET custom = ?, updated_at = ? WHERE id = ?', [
       JSON.stringify(custom),
       stamp,
       rowId,
@@ -892,7 +898,7 @@ export async function saveRowValues(rowId, values) {
   }
   // 用户在格子里改了创建时间：连结构列一起写。
   // 值没变也照写 —— 多一次读当前值的 IPC 比多写一次贵得多。
-  await db().dbExecute('UPDATE record SET custom = ?, created_at = ?, updated_at = ? WHERE id = ?', [
+  await writeRecord('UPDATE record SET custom = ?, created_at = ?, updated_at = ? WHERE id = ?', [
     JSON.stringify(custom),
     next,
     stamp,
@@ -1236,7 +1242,7 @@ export async function saveTableRow(table, row, values) {
     if (fmt && typeof fmt === 'object' && Object.keys(fmt).length) custom.__fmt = fmt;
     else delete custom.__fmt;
   }
-  await db().dbExecute(
+  await writeRecord(
     `UPDATE record SET title = ?, body = ?, tag = ?, sub_tag = ?,
             happened_date = ?, happened_time = ?, status = ?, custom = ?, updated_at = ?
       WHERE id = ?`,

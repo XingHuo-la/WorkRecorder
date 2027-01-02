@@ -1,0 +1,202 @@
+/* 赤墨画报。只在选择漫画印刷风格时生效，色彩仍由当前主题提供。 */
+@layer wrPress {
+  html[data-frame="press"] body[data-skin="v4"] {
+    --print-ink:var(--v4-text);
+    --print-red:var(--color-primary);
+    --print-dots:radial-gradient(circle,color-mix(in srgb,var(--print-ink) 24%,transparent) .7px,transparent .9px) 0 0/4px 4px;
+    --print-rule:2px solid var(--print-ink);
+    --print-shadow:5px 5px 0 var(--print-ink);
+    --print-fine:color-mix(in srgb,var(--print-ink) 40%,var(--paper));
+    --v4-line:color-mix(in srgb,var(--print-ink) 25%,var(--paper));
+    --v4-line-2:var(--print-ink);
+    --accent-text:color-mix(in srgb,var(--print-red) 88%,var(--print-ink));
+    --work-surface:var(--bg-body);
+    --work-side:var(--v4-side);
+  }
+  html[data-frame="press"] :is(.custom-titlebar,.sidebar-brand,.lib-head,.rec-detail-head,.view-bar,.nt-doc-head,.bd-bar,.bh-bar,.cle-head) {
+    border-bottom:var(--print-rule)!important;
+  }
+  html[data-frame="press"] .sidebar {
+    border-right:3px solid var(--print-ink)!important;
+  }
+  html[data-frame="press"] .sidebar:not(.is-collapsed) {padding:17px 14px 15px 12px!important}
+  html[data-frame="press"] .sidebar:not(.is-collapsed) .sidebar-brand {
+    padding:0 1px 15px 3px!important;
+    margin-bottom:14px!important;
+  }
+  html[data-frame="press"] .sidebar-brand-mark {
+    border:var(--print-rule)!important;
+    border-radius:0!important;
+    transform:rotate(-6deg);
+    box-shadow:2px 2px var(--print-ink)!important;
+  }
+  html[data-frame="press"] .sidebar-brand h2 {font:900 16px/1.2 Arial,sans-serif!important;letter-spacing:-.45px}
+  html[data-frame="press"] .sidebar .nav-item .nav-item-icon {opacity:1!important;color:inherit!important}
+  html[data-frame="press"] .nav-item .wr-icon {stroke-width:2.3!important}
+  html[data-frame="press"] :is(.sidebar-cmdk-kbd,.lib-badge,.settings-value-pill,.vp-chip) {
+    background:var(--paper)!important;
+    color:var(--print-ink)!important;
+    border:1.5px solid var(--print-ink)!important;
+    border-radius:0!important;
+    padding:2px 6px!important;
+    font-weight:650!important;
+  }
+  html[data-frame="press"] #sheet-shortcuts h3 {
+    color:var(--v4-text-2)!important;letter-spacing:.14em;
+    border-top:1px solid var(--print-fine);padding-top:14px;
+  }
+  html[data-frame="press"] #sheet-shortcuts button {
+    border-radius:0!important;font-weight:600!important;
+  }
+  html[data-frame="press"] #sheet-shortcuts button[aria-current="true"] {
+    color:var(--print-ink)!important;background:var(--v4-surface-2)!important;
+    box-shadow:inset 4px 0 var(--print-red)!important;
+  }
+  /* 版头的放射线只画在标题行右上角。 */
+  html[data-frame="press"] :is(.lib-head,.rec-detail-head,.bh-bar,.bd-bar) {
+    position:relative;isolation:isolate;
+  }
+  html[data-frame="press"] :is(.lib-head,.rec-detail-head,.bh-bar,.bd-bar)::before {
+    content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;
+    background:repeating-conic-gradient(from 5deg at calc(100% - 64px) 8px,var(--print-ink) 0deg .65deg,transparent 1deg 7deg);
+    mask-image:radial-gradient(ellipse 144px 72px at calc(100% - 64px) 8px,#000,transparent);
+    opacity:.24;
+  }
+  html[data-frame="press"] :is(.lib-title,.rec-title,.bd-title,.bh-title,.nt-list-title,.sh-drawer-title,.cle-title) {
+    color:var(--print-ink)!important;font-family:"Microsoft YaHei UI",sans-serif!important;font-weight:900!important;letter-spacing:.02em;
+  }
+  html[data-frame="press"] .rec-title {font-size:20px!important}
+  html[data-frame="press"] .lib-page {padding:0 18px 26px!important;max-width:none!important}
+  html[data-frame="press"] .lib-head {
+    padding:18px 22px 17px 18px!important;margin:0 -18px 16px!important;
+    border-bottom-width:3px!important;
+  }
+  html[data-frame="press"] :is(.lib-find,.sh-search,.bh-search,.nt-search-row input,.sh-select,.sh-input,.nt-filter-input) {
+    border:var(--print-rule)!important;
+    border-radius:0!important;
+    color:var(--print-ink)!important;background:var(--paper)!important;
+    box-shadow:none!important;
+  }
+  html[data-frame="press"] .view-bar {
+    height:48px!important;flex-basis:48px!important;gap:10px!important;
+    border-bottom-width:3px!important;padding:0 19px!important;
+  }
+  html[data-frame="press"] .view-tabs {
+    align-items:center!important;gap:10px!important;padding:0 4px!important;min-width:max-content!important;
+  }
+  html[data-frame="press"] .view-tab {
+    color:var(--print-ink)!important;transform:skewX(-9deg);
+    background:var(--paper)!important;border:var(--print-rule)!important;
+    height:30px!important;font-weight:750!important;padding-inline:12px!important;
+  }
+  html[data-frame="press"] .view-tab > span {transform:skewX(9deg)}
+  html[data-frame="press"] .view-tab:hover {box-shadow:2px 2px var(--print-ink)!important}
+  html[data-frame="press"] .view-tab.is-on {
+    background:var(--print-red)!important;color:var(--accent-ink)!important;
+    box-shadow:3px 3px var(--print-ink)!important;outline:1px solid var(--print-red);outline-offset:2px;
+  }
+  html[data-frame="press"] .view-tab-icon {opacity:1!important;color:inherit!important}
+  html[data-frame="press"] .sh-table-wrap {
+    border:var(--print-rule)!important;box-shadow:4px 4px var(--print-ink)!important;
+    border-radius:0!important;background:var(--paper)!important;
+  }
+  html[data-frame="press"] .sh-table thead th {border-bottom:var(--print-rule)!important}
+  html[data-frame="press"] .sh-th-btn {font-weight:750!important;color:var(--print-ink)!important}
+  html[data-frame="press"] .sh-rownum {font-family:Consolas,monospace!important;font-weight:bold!important;color:var(--print-ink)!important}
+  html[data-frame="press"] .sh-status {border-top:0!important;padding-top:6px!important}
+  html[data-frame="press"] :is(.sh-status select,.rd-window-size) {border:1px solid var(--print-ink)!important;border-radius:0!important}
+
+  /* 纸卡与红色印章。编号是当前显示顺序，不写入记录，也不改变排序。 */
+  html[data-frame="press"] :is(.lib-list,.vp-gallery-grid) {
+    display:grid!important;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr))!important;
+    gap:15px 16px!important;align-items:stretch;
+    border:0!important;background:transparent!important;border-radius:0!important;
+    padding:1px 7px 9px 1px!important;overflow:visible!important;counter-reset:issue;
+  }
+  html[data-frame="press"] :is(.lib-row,.vp-tile,.vp-card,.bk-card,.settings-card,.rd-section,.cle-preview-card) {
+    background:var(--paper)!important;border:3px solid var(--print-ink)!important;
+    border-radius:0!important;box-shadow:var(--print-shadow)!important;
+  }
+  html[data-frame="press"] :is(.lib-row,.vp-tile) {
+    position:relative;counter-increment:issue;min-width:0;
+    min-height:138px!important;padding:14px!important;
+  }
+  html[data-frame="press"] :is(.lib-row,.vp-tile)::after {
+    content:"Nº" "\A" counter(issue,decimal-leading-zero) / "";
+    position:absolute;top:11px;right:13px;width:41px;height:41px;
+    display:flex;align-items:center;justify-content:center;pointer-events:none;
+    white-space:pre;text-align:center;letter-spacing:1px;
+    font:900 14px/.99 "Arial Narrow",Consolas,monospace;
+    border:var(--print-rule);border-radius:50%;transform:rotate(-12deg);
+    color:var(--accent-ink);background:var(--print-red);box-shadow:inset 0 0 0 2px var(--print-red),inset 0 0 0 3px var(--accent-ink);
+  }
+  html[data-frame="press"] :is(.lib-row,.vp-tile):hover {box-shadow:5px 5px var(--print-red)!important}
+  html[data-frame="press"] .lib-row {
+    flex-wrap:wrap!important;gap:8px 11px!important;align-content:flex-start;
+  }
+  html[data-frame="press"] .lib-main {flex:1 1 calc(100% - 72px)!important;padding-right:54px;gap:5px!important}
+  html[data-frame="press"] :is(.lib-name,.vp-card-title) {
+    font-size:16px!important;color:var(--print-ink)!important;font-weight:800!important;
+  }
+  html[data-frame="press"] .lib-name {flex-wrap:wrap!important;white-space:normal!important;overflow-wrap:anywhere}
+  html[data-frame="press"] .lib-meta {color:var(--v4-text-2)!important;white-space:normal!important;overflow-wrap:anywhere}
+  html[data-frame="press"] .lib-row::before {
+    content:"";flex:1 0 100%;height:1px;background:var(--print-fine);order:3;
+  }
+  html[data-frame="press"] .lib-row :is(.lib-more,.lib-star,.lib-chevron) {order:3;opacity:1!important}
+  html[data-frame="press"] .lib-chevron {margin-left:auto}
+  html[data-frame="press"] :is(.lib-icon,.vp-tile-cover) {
+    width:54px!important;height:54px!important;flex:0 0 54px!important;aspect-ratio:1!important;
+    background:var(--print-dots),var(--paper)!important;
+    border:var(--print-rule)!important;border-radius:0!important;color:var(--print-ink)!important;
+  }
+  html[data-frame="press"] .lib-icon .wr-icon {width:29px!important;height:29px!important;stroke-width:2!important}
+  html[data-frame="press"] .vp-tile-cover {
+    position:absolute;left:14px;top:14px;overflow:hidden;
+  }
+  html[data-frame="press"] .vp-tile-cover img {object-fit:contain!important}
+  html[data-frame="press"] .vp-tile-empty {font-size:0!important}
+  html[data-frame="press"] .vp-tile-empty::before {content:"✦";font-size:32px;color:var(--print-red)}
+  html[data-frame="press"] .vp-tile-body {padding:0!important;min-width:0}
+  html[data-frame="press"] .vp-tile .vp-card-title {
+    padding:2px 53px 0 68px!important;min-height:27px;white-space:normal!important;overflow-wrap:anywhere;
+  }
+  html[data-frame="press"] .vp-tile-desc {
+    margin:6px 52px 0 68px!important;font-size:13px!important;color:var(--v4-text-2)!important;
+  }
+  html[data-frame="press"] .vp-tile .vp-card-chips {
+    position:relative;border-top:1px solid var(--print-fine);
+    padding:10px 50px 0 0!important;min-height:34px;margin-top:22px!important;
+  }
+  html[data-frame="press"] .vp-tile .vp-card-chips::after {
+    content:"打开  ›" / "";position:absolute;bottom:0;right:1px;
+    color:var(--print-ink);font-size:12px;font-weight:700;line-height:24px;
+  }
+  html[data-frame="press"] .vp-tile:hover .vp-card-chips::after {color:var(--accent-text)}
+  html[data-frame="press"] .vp-tile-body:not(:has(.vp-tile-desc)) .vp-card-chips {margin-top:36px!important}
+  html[data-frame="press"] .vp-chip {font-size:12px!important;gap:6px!important}
+  html[data-frame="press"] .vp-chip i {color:var(--v4-text-2)!important}
+  html[data-frame="press"] :is(.vp-col,.vp-col-body,.vp-col-add,.vp-board-pick select,.vp-cal-grid,.vp-cal-item,.notes-list-item) {border-radius:0!important}
+  html[data-frame="press"] .vp-col-body {gap:13px!important}
+  html[data-frame="press"] .vp-col {padding:9px 13px 10px 9px!important}
+  html[data-frame="press"] .vp-col .vp-card {padding-inline:10px!important}
+  html[data-frame="press"] .vp-card-cover {border-radius:0!important}
+  html[data-frame="press"] :is(.vp-col-name,.vp-card-title,.bk-card-title,.nt-list-title) {font-weight:800!important}
+  html[data-frame="press"] .vp-cal-grid {border:var(--print-rule)!important;box-shadow:var(--print-shadow)!important}
+  html[data-frame="press"] .notes-list-item.active {box-shadow:inset 4px 0 var(--print-red)!important}
+  html[data-frame="press"] .notes-list-item.active .notes-list-item-title {font-weight:700!important}
+  html[data-frame="press"] :is(.sh-pop,.custom-modal,.nt-menu,.wb-popover,.cmdk-panel,.cle-panel,.rd-menu,.bd-menu) {
+    background:var(--paper)!important;border:var(--print-rule)!important;border-radius:0!important;box-shadow:var(--print-shadow)!important;
+  }
+  html[data-frame="press"] :is(.notes-list-pane,.sh-drawer) {background:var(--paper)!important;border-radius:0!important}
+  html[data-frame="press"] .notes-list-pane {border-right:var(--print-rule)!important}
+  html[data-frame="press"] .sh-drawer {border-left:3px solid var(--print-ink)!important}
+  html[data-frame="press"] #theme-studio:not(.targeting) {border:var(--print-rule)!important;border-radius:0!important}
+  @media(max-width:960px) {
+    html[data-frame="press"] .view-bar {gap:4px!important;padding-inline:12px!important}
+    html[data-frame="press"] .view-tabs {gap:7px!important}
+    html[data-frame="press"] .view-tab {padding-inline:7px!important}
+    html[data-frame="press"] .lib-head {gap:7px!important}
+    html[data-frame="press"] .lib-head-actions {flex-wrap:wrap!important}
+  }
+}
